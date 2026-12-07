@@ -3,14 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#183037" />
-  <title>Airborne! — Defense Slice</title>
+  <meta name="theme-color" content="#1C1512" />
+  <title>Airborne!</title>
+  <link rel="preload" href="./assets/plate_day.jpg" as="image" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <main class="shell">
-    <canvas id="game" width="960" height="600" tabindex="0" aria-label="Airborne defense game. Aim with mouse, fire with left click, Space switches weapons, R restarts, M toggles sound, H shows controls."></canvas>
-    <p class="fallback">Canvas 2D is required to play this demo.</p>
+    <canvas id="game" width="960" height="600" tabindex="0" aria-label="Airborne! Defend the ridge for six minutes. Aim with the mouse, click or hold to fire, Space or right-click switches between anti-aircraft gun and mortar, R restarts, M toggles sound, H shows controls.">
+      Canvas 2D is required to play Airborne!
+    </canvas>
   </main>
   <script type="module" src="./src/main.js"></script>
 </body>

@@ -6,7 +6,8 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "build": "tsc -p tsconfig.json && node scripts/build.mjs",
-    "preview": "python3 -m http.server 4173 -d dist"
+    "preview": "python3 -m http.server 4173 -d dist",
+    "dev": "npm run build && python3 -m http.server 4173 -d dist"
   },
   "devDependencies": {
     "typescript": "^5.8.3"

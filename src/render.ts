@@ -1,45 +1,653 @@
-import { BUNKER, COLORS, FOOTER_Y, GROUND_Y, H, HUD_H, MISSION_SECONDS, W, WEAPONS } from './config.js';
+import { assets, drawSpriteAt, type Sprite } from './assets.js';
+import { BUNKER, CACTUS, COLORS, GROUND_Y, H, HUD_H, MISSION_SECONDS, PHASES, PIVOT, RALLY_X, W, WEAPONS, groundAt } from './config.js';
 import { clamp, lerp, smoothstep } from './collision.js';
 import type { Game } from './game.js';
-import type { Aircraft, Kinematic, Tank, Trooper } from './types.js';
+import type { Aircraft, Kinematic, Particle, Tank, Trooper } from './types.js';
 
-function hexToRgb(hex:string){const v=parseInt(hex.slice(1),16);return {r:(v>>16)&255,g:(v>>8)&255,b:v&255};}
-function mix(a:string,b:string,t:number){const A=hexToRgb(a),B=hexToRgb(b);return `rgb(${Math.round(lerp(A.r,B.r,t))},${Math.round(lerp(A.g,B.g,t))},${Math.round(lerp(A.b,B.b,t))})`;}
-function pos(k:Kinematic,a:number){return {x:lerp(k.px,k.x,a),y:lerp(k.py,k.y,a)};}
+const TAU = Math.PI * 2;
+let clock = 0;
+const pos = (k: Kinematic, a: number) => ({ x: lerp(k.px, k.x, a), y: lerp(k.py, k.y, a) });
 
-export function render(ctx:CanvasRenderingContext2D,g:Game,alpha:number,dpr:number){
-  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);ctx.imageSmoothingEnabled=true;
-  const t=smoothstep(0,1,g.elapsed/MISSION_SECONDS);
-  const grad=ctx.createLinearGradient(0,HUD_H,0,GROUND_Y);grad.addColorStop(0,mix(COLORS.skyZenithStart,COLORS.skyZenithEnd,t));grad.addColorStop(1,mix(COLORS.skyHorizonStart,COLORS.skyHorizonEnd,t));ctx.fillStyle=grad;ctx.fillRect(0,0,W,H);
-  drawLandscape(ctx,t);
-  const shakeX=Math.sin(g.shakePhase)*g.shake,shakeY=Math.cos(g.shakePhase*1.3)*g.shake*.55;
-  ctx.save();ctx.translate(shakeX,shakeY);drawWarningsBehind(ctx,g,alpha);drawAircraft(ctx,g,alpha);drawTroopers(ctx,g,alpha);drawTanks(ctx,g,alpha);drawProjectiles(ctx,g,alpha);drawExplosions(ctx,g,alpha);drawBunker(ctx,g);drawWarningsFront(ctx,g,alpha);ctx.restore();
-  drawHud(ctx,g);drawFooter(ctx,g);drawStatus(ctx,g);
+export function render(ctx: CanvasRenderingContext2D, g: Game, alpha: number, scaleX: number, scaleY: number, dt: number) {
+  clock += dt;
+  ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  const dusk = duskAmount(g);
+  drawBackdrop(ctx, dusk);
+  const sx = Math.sin(g.shakePhase) * g.shake * 0.8, sy = Math.cos(g.shakePhase * 1.3) * g.shake * 0.5;
+  ctx.save(); ctx.translate(sx, sy);
+  drawDecals(ctx, g);
+  drawCactus(ctx, g);
+  drawShadows(ctx, g, alpha);
+  drawRallyMarker(ctx, g);
+  drawTanks(ctx, g, alpha);
+  drawTroopers(ctx, g, alpha);
+  drawAircraft(ctx, g, alpha);
+  drawFriendlies(ctx, g, alpha);
+  drawProjectiles(ctx, g, alpha);
+  drawExplosions(ctx, g);
+  drawParticles(ctx, g, alpha, false);
+  drawBunker(ctx, g, dusk);
+  drawParticles(ctx, g, alpha, true);
+  drawAimAids(ctx, g);
+  drawWarnings(ctx, g, alpha);
+  ctx.restore();
+  drawGrade(ctx, g, dusk);
+  drawHud(ctx, g);
+  drawCaption(ctx, g);
+  drawFooter(ctx, g);
+  drawStatus(ctx, g);
+  drawCursor(ctx, g);
 }
 
-function drawLandscape(ctx:CanvasRenderingContext2D,t:number){
-  ctx.globalAlpha=.18;ctx.fillStyle=COLORS.cloudLight;for(let i=0;i<4;i++){const x=110+i*230,y=110+(i%2)*32;ctx.beginPath();ctx.ellipse(x,y,78,13,0,0,Math.PI*2);ctx.fill();}ctx.globalAlpha=1;
-  ctx.fillStyle=COLORS.terrainFar;ctx.beginPath();ctx.moveTo(0,390);ctx.lineTo(110,340);ctx.lineTo(220,380);ctx.lineTo(360,315);ctx.lineTo(505,375);ctx.lineTo(650,330);ctx.lineTo(790,375);ctx.lineTo(960,320);ctx.lineTo(960,GROUND_Y);ctx.lineTo(0,GROUND_Y);ctx.closePath();ctx.fill();
-  ctx.fillStyle=COLORS.terrainNear;ctx.beginPath();ctx.moveTo(0,430);ctx.lineTo(150,390);ctx.lineTo(300,430);ctx.lineTo(470,385);ctx.lineTo(630,430);ctx.lineTo(790,395);ctx.lineTo(960,425);ctx.lineTo(960,GROUND_Y);ctx.lineTo(0,GROUND_Y);ctx.closePath();ctx.fill();
-  ctx.fillStyle=COLORS.groundDark;ctx.fillRect(0,GROUND_Y,W,H-GROUND_Y);
-  ctx.globalAlpha=.16+.08*t;ctx.fillStyle='#0f2429';for(let i=0;i<9;i++){ctx.fillRect(i*120+22,GROUND_Y-12-(i%3)*4,34,12+(i%3)*4);}ctx.globalAlpha=1;
+function duskAmount(g: Game) { return smoothstep(0.18, 1, g.elapsed / MISSION_SECONDS); }
+
+// ---- world --------------------------------------------------------------------
+function drawBackdrop(ctx: CanvasRenderingContext2D, dusk: number) {
+  if (assets.plateDay) ctx.drawImage(assets.plateDay, 0, 0, W, H);
+  else { const gr = ctx.createLinearGradient(0, 0, 0, GROUND_Y); gr.addColorStop(0, '#3C74B5'); gr.addColorStop(1, '#F2D3A0'); ctx.fillStyle = gr; ctx.fillRect(0, 0, W, H); ctx.fillStyle = '#D9A86A'; ctx.fillRect(0, GROUND_Y - 80, W, 90); ctx.fillStyle = '#5A3A28'; ctx.fillRect(0, GROUND_Y + 8, W, H); drawKnollFallback(ctx); }
+  if (assets.plateDusk && dusk > 0.001) { ctx.globalAlpha = dusk; ctx.drawImage(assets.plateDusk, 0, 0, W, H); ctx.globalAlpha = 1; }
+}
+function drawKnollFallback(ctx: CanvasRenderingContext2D) {
+  ctx.fillStyle = '#9A6B45'; ctx.beginPath(); ctx.moveTo(0, H);
+  for (let x = 0; x <= 430; x += 10) ctx.lineTo(x, groundAt(x)); ctx.lineTo(430, H); ctx.closePath(); ctx.fill();
 }
 
-function drawAircraft(ctx:CanvasRenderingContext2D,g:Game,a:number){for(const craft of g.aircraft){if(!craft.alive)continue;const p=pos(craft,a);if(craft.kind==='helicopter')drawHeli(ctx,craft,p.x,p.y);else if(craft.kind==='transport')drawTransport(ctx,craft,p.x,p.y);else drawJet(ctx,craft,p.x,p.y);}}
-function drawHeli(ctx:CanvasRenderingContext2D,h:Aircraft&{kind:'helicopter'},x:number,y:number){ctx.save();ctx.translate(x,y);ctx.scale(h.side===-1?1:-1,1);ctx.fillStyle=COLORS.helicopterBody;ctx.beginPath();ctx.roundRect(-20,-8,38,16,8);ctx.fill();ctx.fillRect(16,-3,21,5);ctx.strokeStyle=COLORS.textMuted;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(-29,-17);ctx.lineTo(29,-17);ctx.stroke();ctx.beginPath();ctx.moveTo(-17,10);ctx.lineTo(17,10);ctx.stroke();ctx.restore();}
-function drawTransport(ctx:CanvasRenderingContext2D,t:Aircraft&{kind:'transport'},x:number,y:number){ctx.save();ctx.translate(x,y);ctx.scale(t.side===-1?1:-1,1);ctx.fillStyle=COLORS.transportBody;ctx.beginPath();ctx.moveTo(-38,-9);ctx.lineTo(22,-9);ctx.lineTo(38,0);ctx.lineTo(22,9);ctx.lineTo(-38,9);ctx.closePath();ctx.fill();ctx.fillRect(-15,-22,8,44);ctx.fillRect(4,-17,18,34);ctx.restore();}
-function drawJet(ctx:CanvasRenderingContext2D,j:Aircraft&{kind:'jet'},x:number,y:number){if(j.state==='warning')return;ctx.save();ctx.translate(x,y);ctx.scale(j.side===-1?1:-1,1);ctx.fillStyle=COLORS.jetBody;ctx.beginPath();ctx.moveTo(34,0);ctx.lineTo(-26,-8);ctx.lineTo(-8,0);ctx.lineTo(-26,8);ctx.closePath();ctx.fill();ctx.restore();}
+function drawDecals(ctx: CanvasRenderingContext2D, g: Game) {
+  for (const d of g.decals) {
+    const a = Math.min(1, d.life / 6) * (d.kind === 'wreck' ? 0.8 : 0.55);
+    ctx.save(); ctx.globalAlpha = a; ctx.translate(d.x, d.y + 2);
+    const r = d.r;
+    const gr = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+    gr.addColorStop(0, d.kind === 'crater' ? 'rgba(40,26,18,0.9)' : 'rgba(25,18,14,0.9)'); gr.addColorStop(1, 'rgba(40,26,18,0)');
+    ctx.fillStyle = gr; ctx.scale(1, 0.28); ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
+    ctx.restore();
+    if (d.kind === 'wreck') {
+      ctx.save(); ctx.globalAlpha = a * 0.9; ctx.fillStyle = '#2B201A';
+      const s = d.seed;
+      // a few irregular charred shards
+      for (let i = 0; i < 4; i++) {
+        const ox = Math.sin(s + i * 2.1) * r * 0.55, w = 4 + ((s * (i + 3)) % 6), h = 2 + ((s * (i + 1)) % 4);
+        ctx.beginPath(); ctx.moveTo(d.x + ox - w / 2, d.y + 1); ctx.lineTo(d.x + ox - w * 0.2, d.y - h); ctx.lineTo(d.x + ox + w * 0.4, d.y - h * 0.6); ctx.lineTo(d.x + ox + w / 2, d.y + 1); ctx.closePath(); ctx.fill();
+      }
+      // lingering soft smoke column
+      if (d.life > 18) for (let i = 0; i < 6; i++) {
+        const t = (clock * 0.22 + i / 6 + s) % 1, y = d.y - 4 - t * 80, x = d.x + Math.sin(t * 4 + s) * 6 + t * 18, rad = 5 + t * 16;
+        const gr = ctx.createRadialGradient(x, y, 0, x, y, rad); gr.addColorStop(0, `rgba(50,42,38,${0.28 * (1 - t) * Math.min(1, (d.life - 18) / 6)})`); gr.addColorStop(1, 'rgba(50,42,38,0)');
+        ctx.globalAlpha = 1; ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, rad, 0, TAU); ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+}
 
-function drawTroopers(ctx:CanvasRenderingContext2D,g:Game,a:number){for(const t of g.troopers){if(!t.alive)continue;const p=pos(t,a);if(t.canopy&&(t.state==='parachute'||t.state==='falling')){ctx.strokeStyle=COLORS.textMuted;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(p.x,p.y-17,15,Math.PI,0);ctx.stroke();ctx.beginPath();ctx.moveTo(p.x-13,p.y-17);ctx.lineTo(p.x-4,p.y-2);ctx.moveTo(p.x+13,p.y-17);ctx.lineTo(p.x+4,p.y-2);ctx.stroke();}ctx.fillStyle=COLORS.infantryBody;ctx.beginPath();ctx.arc(p.x,p.y-2,5,0,Math.PI*2);ctx.fill();ctx.strokeStyle=COLORS.infantryBody;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(p.x,p.y+3);ctx.lineTo(p.x,p.y+11);ctx.stroke();}}
-function drawTanks(ctx:CanvasRenderingContext2D,g:Game,a:number){for(const t of g.tanks){if(!t.alive)continue;const p=pos(t,a);if(t.canopy&&(t.state==='descending'||t.state==='hardFall')){ctx.strokeStyle=COLORS.textMuted;ctx.beginPath();ctx.arc(p.x,p.y-26,19,Math.PI,0);ctx.stroke();ctx.beginPath();ctx.moveTo(p.x-16,p.y-26);ctx.lineTo(p.x-8,p.y-10);ctx.moveTo(p.x+16,p.y-26);ctx.lineTo(p.x+8,p.y-10);ctx.stroke();}ctx.fillStyle=COLORS.tankBody;ctx.fillRect(p.x-17,p.y-10,34,14);ctx.fillRect(p.x-8,p.y-16,17,7);ctx.strokeStyle=COLORS.tankBody;ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(p.x+5,p.y-14);ctx.lineTo(p.x+(t.side===-1?18:-18),p.y-18);ctx.stroke();}}
+function drawCactus(ctx: CanvasRenderingContext2D, g: Game) {
+  const s = assets.sprites.cactus;
+  const x = CACTUS.x, y = CACTUS.y + 2;
+  if (s) ctx.drawImage(s.img, x - s.w / 2, y - s.h, s.w, s.h);
+  else {
+    ctx.fillStyle = '#3F7A3A'; ctx.strokeStyle = '#1E3A1C'; ctx.lineWidth = 2;
+    const part = (px: number, py: number, w: number, h: number) => { ctx.beginPath(); ctx.roundRect(px, py, w, h, w / 2); ctx.fill(); ctx.stroke(); };
+    part(x - 6, y - 58, 12, 58); part(x - 22, y - 40, 9, 22); part(x - 22, y - 24, 18, 8); part(x + 12, y - 48, 9, 24); part(x + 4, y - 30, 17, 8);
+  }
+  if (g.christmas) {
+    const h = s ? s.h : 58, cols = ['#FF4040', '#FFD040', '#40C0FF', '#FF80FF'];
+    for (let i = 0; i < 9; i++) {
+      const tw = 0.5 + 0.5 * Math.sin(clock * 4 + i * 1.7);
+      ctx.fillStyle = cols[i % 4]!; ctx.globalAlpha = 0.6 + tw * 0.4;
+      ctx.beginPath(); ctx.arc(x + Math.sin(i * 2.3) * 9, y - 8 - (i / 9) * (h - 14), 2.4, 0, TAU); ctx.fill();
+    }
+    ctx.globalAlpha = 1; ctx.fillStyle = '#FFE070'; star(ctx, x, y - h - 4, 6);
+  }
+}
+function star(ctx: CanvasRenderingContext2D, x: number, y: number, r: number) {
+  ctx.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.45 : r; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); } ctx.closePath(); ctx.fill();
+}
 
-function drawProjectiles(ctx:CanvasRenderingContext2D,g:Game,a:number){for(const s of g.aaShells){if(!s.alive)continue;ctx.strokeStyle=COLORS.friendlyDeep;ctx.lineWidth=2;ctx.beginPath();for(let i=0;i<s.trail.length;i++){const p=s.trail[i]!;if(i===0)ctx.moveTo(p.x,p.y);else ctx.lineTo(p.x,p.y);}ctx.stroke();const p=pos(s,a);ctx.fillStyle=COLORS.friendlyHighlight;ctx.beginPath();ctx.arc(p.x,p.y,3.5,0,Math.PI*2);ctx.fill();}for(const m of g.mortarShells){if(!m.alive)continue;const p=pos(m,a);ctx.fillStyle=COLORS.mortarAccent;ctx.beginPath();ctx.arc(p.x,p.y,5,0,Math.PI*2);ctx.fill();}for(const p0 of g.enemyProjectiles){if(!p0.alive)continue;const p=pos(p0,a);ctx.fillStyle=COLORS.hostileProjectile;ctx.beginPath();ctx.arc(p.x,p.y,p0.radius,0,Math.PI*2);ctx.fill();}}
-function drawExplosions(ctx:CanvasRenderingContext2D,g:Game,a:number){for(const e of g.explosions){const k=1-e.life/e.maxLife;ctx.globalAlpha=1-k;ctx.strokeStyle=COLORS.warning;ctx.lineWidth=4;ctx.beginPath();ctx.arc(e.x,e.y,e.radius*k,0,Math.PI*2);ctx.stroke();ctx.globalAlpha=1;}for(const p0 of g.particles){if(!p0.alive)continue;const p=pos(p0,a),k=p0.life/p0.maxLife;ctx.globalAlpha=k*p0.alpha;ctx.fillStyle=p0.color;ctx.fillRect(p.x,p.y,p0.size,p0.size);}ctx.globalAlpha=1;}
+function drawShadows(ctx: CanvasRenderingContext2D, g: Game, a: number) {
+  ctx.fillStyle = 'rgba(40,20,10,0.22)';
+  const shadow = (x: number, y: number, w: number) => {
+    const gy = groundAt(x), h = gy - y; if (h < 0) return;
+    const k = clamp(1 - h / 420, 0.15, 1);
+    ctx.globalAlpha = k; ctx.beginPath(); ctx.ellipse(x - h * 0.12, gy + 1, w * (0.6 + 0.4 * k), 2.5 + 2 * k, 0, 0, TAU); ctx.fill();
+  };
+  for (const c of g.aircraft) { if (c.kind === 'jet' && c.state === 'warning') continue; const p = pos(c, a); shadow(p.x, p.y, c.kind === 'transport' ? 70 : 34); }
+  for (const t of g.troopers) if (t.state === 'parachute' || t.state === 'hardFall' || t.state === 'falling') { const p = pos(t, a); shadow(p.x, p.y, 8); }
+  for (const t of g.tanks) if (t.state === 'descending' || t.state === 'hardFall') { const p = pos(t, a); shadow(p.x, p.y, 24); }
+  ctx.globalAlpha = 1;
+}
 
-function drawBunker(ctx:CanvasRenderingContext2D,g:Game){ctx.save();ctx.translate(BUNKER.x,BUNKER.y);ctx.fillStyle=COLORS.friendlyDeep;ctx.beginPath();ctx.roundRect(-42,-3,84,28,5);ctx.fill();for(let i=0;i<3;i++){const x=-20+i*20;ctx.strokeStyle=i<g.integrity?COLORS.friendlyPrimary:'rgba(231,65,98,.24)';ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(x-7,7);ctx.lineTo(x,-8);ctx.lineTo(x+7,7);ctx.stroke();}ctx.fillStyle='#183037';ctx.beginPath();ctx.arc(0,-16,12,0,Math.PI*2);ctx.fill();if(g.weapon==='aa'){ctx.save();ctx.translate(0,-16);ctx.rotate(-g.aimAngle);ctx.fillStyle=COLORS.friendlyPrimary;ctx.fillRect(0,-3,29,6);ctx.fillStyle=COLORS.friendlyDeep;ctx.fillRect(5,4,16,3);ctx.restore();}else{ctx.save();ctx.translate(0,-16);const targetAngle=Math.atan2(-(GROUND_Y-(BUNKER.y-12)),g.mortarTargetX-BUNKER.x);const visual=clamp(targetAngle,-2.3,-.84);ctx.rotate(visual);ctx.fillStyle=COLORS.mortarAccent;ctx.fillRect(0,-5,24,10);ctx.restore();}if(g.damageGrace>0){ctx.globalAlpha=.24+.18*Math.sin(g.damageGrace*28);ctx.strokeStyle=COLORS.friendlyHighlight;ctx.lineWidth=3;ctx.beginPath();ctx.arc(0,-3,48,Math.PI,Math.PI*2);ctx.stroke();ctx.globalAlpha=1;}ctx.restore();if(g.weapon==='mortar'){ctx.strokeStyle=COLORS.mortarAccent;ctx.lineWidth=2;const x=g.mortarTargetX;ctx.beginPath();ctx.moveTo(x-8,GROUND_Y+8);ctx.lineTo(x,GROUND_Y+2);ctx.lineTo(x+8,GROUND_Y+8);ctx.moveTo(x-8,GROUND_Y-2);ctx.lineTo(x,GROUND_Y+4);ctx.lineTo(x+8,GROUND_Y-2);ctx.stroke();}}
-function drawWarningsBehind(ctx:CanvasRenderingContext2D,g:Game,a:number){for(const j of g.aircraft){if(j.kind==='jet'&&j.state==='warning'){ctx.strokeStyle=COLORS.warning;ctx.lineWidth=4;ctx.beginPath();if(j.side===-1){ctx.moveTo(7,j.y-12);ctx.lineTo(20,j.y);ctx.lineTo(7,j.y+12);}else{ctx.moveTo(953,j.y-12);ctx.lineTo(940,j.y);ctx.lineTo(953,j.y+12);}ctx.stroke();}}for(const b of g.banzai){if(b.resolved||b.committed)continue;const x=b.side===-1?300:660;ctx.strokeStyle=COLORS.warning;ctx.lineWidth=3;const spread=12+22*clamp(b.timer/.85,0,1);ctx.beginPath();ctx.moveTo(x-spread,GROUND_Y-20);ctx.lineTo(x-8,GROUND_Y-20);ctx.moveTo(x+spread,GROUND_Y-20);ctx.lineTo(x+8,GROUND_Y-20);ctx.stroke();}}
-function drawWarningsFront(ctx:CanvasRenderingContext2D,g:Game,a:number){for(const t of g.tanks){if(!t.alive)continue;if(t.state==='aiming'){const p=pos(t,a);const progress=1-clamp(t.stateTimer/.9,0,1);ctx.globalAlpha=.3+.5*progress;ctx.strokeStyle=COLORS.warning;ctx.lineWidth=2;ctx.beginPath();ctx.arc(p.x,p.y-15,12+7*(1-progress),-1.1,1.1);ctx.stroke();ctx.globalAlpha=1;}}for(const j of g.aircraft){if(j.kind!=='jet'||j.state!=='flying'||!j.lockStarted||j.fired)continue;const p=pos(j,a);const dx=BUNKER.x-p.x,dy=BUNKER.y-p.y,len=Math.hypot(dx,dy)||1,nx=dx/len,ny=dy/len,px=-ny,py=nx;ctx.strokeStyle=COLORS.warning;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(p.x+nx*18+px*7,p.y+ny*18+py*7);ctx.lineTo(p.x+nx*29,p.y+ny*29);ctx.lineTo(p.x+nx*18-px*7,p.y+ny*18-py*7);ctx.stroke();}if(g.elapsed>=230&&g.elapsed<230.8){ctx.globalAlpha=1-(g.elapsed-230)/.8;ctx.fillStyle=COLORS.warning;ctx.font='650 15px system-ui';ctx.textAlign='center';ctx.fillText('AIR ALARM',W/2,92);ctx.globalAlpha=1;}}
-function drawHud(ctx:CanvasRenderingContext2D,g:Game){ctx.fillStyle=COLORS.text;ctx.textBaseline='middle';ctx.textAlign='left';ctx.font='650 22px system-ui';ctx.fontKerning='normal';const remain=Math.max(0,Math.ceil(MISSION_SECONDS-g.elapsed));const mm=Math.floor(remain/60),ss=remain%60;ctx.fillText(`RELIEF ${String(mm).padStart(2,'0')}:${String(ss).padStart(2,'0')}`,24,27);ctx.textAlign='center';ctx.font='650 16px system-ui';ctx.fillText(g.weapon==='aa'?'AA':'MORTAR',W/2,20);drawHeat(ctx,g.weapon==='aa'?g.aaHeat:g.mortarHeat,420,38,120,9);const other=g.weapon==='aa'?g.mortarHeat:g.aaHeat;if(other.value>.65){ctx.globalAlpha=.65;ctx.fillStyle=other.value>.9?COLORS.heatHot:COLORS.warning;ctx.fillRect(548,39,Math.min(28,28*other.value),5);ctx.globalAlpha=1;}ctx.textAlign='right';ctx.font='650 13px system-ui';ctx.fillStyle=COLORS.textMuted;ctx.fillText('BUNKER',866,20);for(let i=0;i<3;i++){const x=885+i*19;ctx.strokeStyle=i<g.integrity?COLORS.friendlyPrimary:'rgba(231,65,98,.4)';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(x-6,43);ctx.lineTo(x,31);ctx.lineTo(x+6,43);ctx.stroke();}if(g.caption){ctx.textAlign='center';ctx.fillStyle=COLORS.warning;ctx.font='650 13px system-ui';ctx.fillText(g.caption,W/2,54);}}
-function drawHeat(ctx:CanvasRenderingContext2D,h:{value:number;overheated:boolean},x:number,y:number,w:number,hgt:number){ctx.fillStyle='rgba(175,192,190,.2)';ctx.fillRect(x,y,w,hgt);let c:string=COLORS.friendlyPrimary;if(h.value>.65)c=COLORS.warning;if(h.value>.82)c=COLORS.heatWarm;if(h.value>.95)c=COLORS.heatHot;ctx.fillStyle=c;ctx.fillRect(x,y,w*clamp(h.value,0,1),hgt);if(h.overheated){ctx.fillStyle=COLORS.text;ctx.font='700 10px system-ui';ctx.textAlign='left';ctx.fillText('VENT',x+w+8,y+5);}}
-function drawFooter(ctx:CanvasRenderingContext2D,g:Game){const all=g.hintAimed&&g.hintFired&&g.hintSwitched;const showHint=g.hintElapsed<9&&(g.hintElapsed<4||!all||g.hintReplay);if(showHint){ctx.fillStyle=COLORS.text;ctx.textAlign='left';ctx.font='600 12px system-ui';ctx.fillText('AIM · FIRE',78,580);ctx.strokeStyle=COLORS.textMuted;ctx.strokeRect(178,570,47,20);ctx.fillStyle=COLORS.text;ctx.font='650 9px system-ui';ctx.textAlign='center';ctx.fillText('SPACE',201.5,580);ctx.textAlign='left';ctx.font='600 12px system-ui';ctx.fillText('SWITCH AA / MORTAR',236,580);ctx.textAlign='right';ctx.fillStyle=COLORS.textMuted;ctx.fillText('Hold until relief',936,580);return;}ctx.font='500 13px system-ui';ctx.fillStyle=COLORS.textMuted;ctx.textAlign='left';ctx.fillText('H controls · R restart',24,580);ctx.textAlign='center';ctx.fillText('SPACE switch',W/2,580);ctx.textAlign='right';ctx.fillText('M sound on/off',936,580);}
-function drawStatus(ctx:CanvasRenderingContext2D,g:Game){if(g.status==='relief'&&g.statusTimer>=.4){ctx.textAlign='center';ctx.fillStyle=COLORS.relief;ctx.font='750 27px system-ui';ctx.fillText('RELIEF ARRIVED',W/2,118);}if(g.status==='lost'){ctx.textAlign='center';ctx.fillStyle=COLORS.criticalDamage;ctx.font='750 27px system-ui';ctx.fillText('POSITION LOST',W/2,118);}}
+function drawRallyMarker(ctx: CanvasRenderingContext2D, g: Game) {
+  const n = g.troopers.filter(t => t.state === 'rallied' || t.state === 'windup').length;
+  if (n === 0) return;
+  const need = g.elapsed < 226 ? 3 : 4;
+  ctx.save(); ctx.translate(RALLY_X + 30, GROUND_Y + 14);
+  for (let i = 0; i < need; i++) { ctx.fillStyle = i < n ? COLORS.hostile : 'rgba(255,240,220,0.25)'; ctx.beginPath(); ctx.arc(-((need - 1) * 7) / 2 + i * 7, 0, 2.6, 0, TAU); ctx.fill(); }
+  ctx.restore();
+}
+
+// ---- aircraft -------------------------------------------------------------------
+function drawSprite(ctx: CanvasRenderingContext2D, s: Sprite, flash: number) { drawSpriteAt(ctx, s, 0, 0, flash); }
+function drawAircraft(ctx: CanvasRenderingContext2D, g: Game, a: number) {
+  for (const c of g.aircraft) {
+    if (!c.alive || (c.kind === 'jet' && c.state === 'warning')) continue;
+    const p = pos(c, a);
+    ctx.save(); ctx.translate(p.x, p.y);
+    if (c.state === 'dying') ctx.rotate(c.kind === 'helicopter' ? Math.sin(c.spin) * 0.6 + c.spin * 0.15 : -c.spin * 0.25);
+    else ctx.rotate(c.tilt);
+    if (c.kind === 'helicopter') drawHeli(ctx, c, g);
+    else if (c.kind === 'transport') drawTransport(ctx, c, g);
+    else drawJet(ctx, c);
+    ctx.restore();
+  }
+}
+function drawHeli(ctx: CanvasRenderingContext2D, h: Aircraft & { kind: 'helicopter' }, g: Game) {
+  const s = assets.sprites.heli;
+  if (s) drawSprite(ctx, s, h.hitFlash);
+  else { ctx.fillStyle = '#C79A62'; ctx.beginPath(); ctx.ellipse(-8, 0, 26, 13, 0, 0, TAU); ctx.fill(); ctx.fillRect(10, -5, 32, 6); }
+  const w = s?.w ?? 84, hh = s?.h ?? 36;
+  // main rotor: blurred disc + two flickering blades
+  const mx = -w * 0.08, my = -hh * 0.5 - 1, R = w * 0.56, spin = clock * 38 + h.id;
+  ctx.fillStyle = 'rgba(40,40,40,0.16)'; ctx.beginPath(); ctx.ellipse(mx, my, R, 2.6, 0, 0, TAU); ctx.fill();
+  ctx.strokeStyle = 'rgba(30,30,30,0.75)'; ctx.lineWidth = 2;
+  for (let i = 0; i < 2; i++) { const k = Math.cos(spin + i * Math.PI); ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(mx + k * R, my + Math.sin(spin + i * Math.PI) * 1.2); ctx.stroke(); }
+  // tail rotor
+  const tx = w * 0.43, ty = -hh * 0.18;
+  ctx.fillStyle = 'rgba(40,40,40,0.25)'; ctx.beginPath(); ctx.arc(tx, ty, 8, 0, TAU); ctx.fill();
+  ctx.strokeStyle = 'rgba(30,30,30,0.7)'; ctx.lineWidth = 1.5; const ts = clock * 45;
+  ctx.beginPath(); ctx.moveTo(tx + Math.cos(ts) * 8, ty + Math.sin(ts) * 8); ctx.lineTo(tx - Math.cos(ts) * 8, ty - Math.sin(ts) * 8); ctx.stroke();
+  if (h.state === 'dropTell') {
+    const k = 0.5 + 0.5 * Math.sin(clock * 30);
+    ctx.fillStyle = `rgba(255,197,80,${0.5 + k * 0.5})`; ctx.beginPath(); ctx.moveTo(-6, hh * 0.45); ctx.lineTo(6, hh * 0.45); ctx.lineTo(0, hh * 0.45 + 8); ctx.closePath(); ctx.fill();
+  }
+  if (h.commando && !h.commandoDone && g.status === 'active') {
+    ctx.fillStyle = COLORS.critical; ctx.font = '700 10px system-ui'; ctx.textAlign = 'center'; ctx.fillText('!', 0, -hh * 0.5 - 10);
+  }
+}
+function drawTransport(ctx: CanvasRenderingContext2D, t: Aircraft & { kind: 'transport' }, _g: Game) {
+  const s = assets.sprites.transport;
+  const w = s?.w ?? 168, hh = s?.h ?? 74;
+  if (t.state === 'dropTell' && !t.cargoReleased) {
+    // open rear ramp + pulsing jump light
+    ctx.fillStyle = '#1E1612'; ctx.beginPath(); ctx.moveTo(w * 0.18, hh * 0.18); ctx.lineTo(w * 0.36, hh * 0.18); ctx.lineTo(w * 0.32, hh * 0.42); ctx.closePath(); ctx.fill();
+  }
+  if (s) drawSprite(ctx, s, t.hitFlash);
+  else { ctx.fillStyle = '#C79A62'; ctx.beginPath(); ctx.ellipse(0, 4, 80, 14, 0, 0, TAU); ctx.fill(); }
+  // propellers (side-on discs at the nacelle fronts)
+  for (const [px, py] of [[-w * 0.2, hh * 0.05], [-w * 0.165, hh * 0.19]] as const) {
+    ctx.fillStyle = 'rgba(30,30,30,0.18)'; ctx.beginPath(); ctx.ellipse(px, py, 2.4, 13, 0, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(20,20,20,0.55)'; ctx.lineWidth = 2; const k = Math.sin(clock * 50 + px);
+    ctx.beginPath(); ctx.moveTo(px, py - 13 * k); ctx.lineTo(px, py + 13 * k); ctx.stroke();
+  }
+  if (t.state === 'dropTell' && !t.cargoReleased) {
+    const k = 0.5 + 0.5 * Math.sin(clock * 24);
+    ctx.fillStyle = `rgba(255,197,80,${0.4 + k * 0.6})`; ctx.beginPath(); ctx.arc(w * 0.28, hh * 0.2, 3, 0, TAU); ctx.fill();
+    ctx.strokeStyle = `rgba(255,197,80,${0.3 + k * 0.5})`; ctx.lineWidth = 2;
+    for (let i = 0; i < 2; i++) { const yy = hh * 0.5 + 4 + i * 7; ctx.beginPath(); ctx.moveTo(w * 0.22, yy); ctx.lineTo(w * 0.28, yy + 5); ctx.lineTo(w * 0.34, yy); ctx.stroke(); }
+  }
+  // hp pips
+  if (t.hp < t.maxHp && t.state !== 'dying') for (let i = 0; i < t.maxHp; i++) { ctx.fillStyle = i < t.hp ? COLORS.warning : 'rgba(0,0,0,0.35)'; ctx.fillRect(-12 + i * 9, -hh * 0.62, 7, 3); }
+}
+function drawJet(ctx: CanvasRenderingContext2D, j: Aircraft & { kind: 'jet' }) {
+  const s = assets.sprites.jet, w = s?.w ?? 82;
+  // afterburner
+  const fl = 14 + Math.sin(clock * 60) * 4;
+  const gr = ctx.createLinearGradient(w * 0.44, 0, w * 0.44 + fl * 2, 0); gr.addColorStop(0, 'rgba(255,250,220,0.95)'); gr.addColorStop(0.4, 'rgba(255,170,60,0.8)'); gr.addColorStop(1, 'rgba(255,90,40,0)');
+  ctx.fillStyle = gr; ctx.beginPath(); ctx.moveTo(w * 0.44, -4); ctx.lineTo(w * 0.44 + fl * 2, 0); ctx.lineTo(w * 0.44, 5); ctx.closePath(); ctx.fill();
+  if (s) drawSprite(ctx, s, j.hitFlash);
+  else { ctx.fillStyle = '#C79A62'; ctx.beginPath(); ctx.moveTo(-40, 0); ctx.lineTo(30, -8); ctx.lineTo(30, 8); ctx.closePath(); ctx.fill(); }
+  if (j.lockStarted && !j.fired && Math.sin(clock * 40) > 0) { ctx.fillStyle = COLORS.critical; ctx.beginPath(); ctx.arc(-w * 0.1, 12, 3.5, 0, TAU); ctx.fill(); }
+}
+
+function drawFriendlies(ctx: CanvasRenderingContext2D, g: Game, a: number) {
+  const s = assets.sprites.jet;
+  for (const f of g.friendlies) {
+    const p = pos(f, a);
+    ctx.save(); ctx.translate(p.x, p.y);
+    const w = s?.w ?? 82, h = s?.h ?? 30;
+    const gr = ctx.createLinearGradient(-w * 0.44, 0, -w * 0.44 - 30, 0); gr.addColorStop(0, 'rgba(220,255,255,0.95)'); gr.addColorStop(1, 'rgba(80,200,255,0)');
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.moveTo(-w * 0.44, -4); ctx.lineTo(-w * 0.44 - 30, 0); ctx.lineTo(-w * 0.44, 5); ctx.closePath(); ctx.fill();
+    if (s) drawSpriteAt(ctx, s, 0, 0, 0, true, 'hue-rotate(165deg) saturate(0.75) brightness(1.05)');
+    else { ctx.fillStyle = '#4FA9C8'; ctx.beginPath(); ctx.moveTo(40, 0); ctx.lineTo(-30, -8); ctx.lineTo(-30, 8); ctx.closePath(); ctx.fill(); }
+    ctx.restore();
+  }
+  for (const r of g.rockets) {
+    ctx.strokeStyle = 'rgba(200,255,250,0.8)'; ctx.lineWidth = 2; ctx.beginPath();
+    r.trail.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.stroke();
+    ctx.fillStyle = COLORS.relief; ctx.beginPath(); ctx.arc(r.x, r.y, 3, 0, TAU); ctx.fill();
+  }
+}
+
+// ---- ground units ---------------------------------------------------------------
+function drawTanks(ctx: CanvasRenderingContext2D, g: Game, a: number) {
+  for (const t of g.tanks) { if (!t.alive) continue; drawTank(ctx, t, pos(t, a), g); }
+}
+function drawTank(ctx: CanvasRenderingContext2D, t: Tank, p: { x: number; y: number }, _g: Game) {
+  const s = assets.sprites.tank, w = s?.w ?? 64, h = s?.h ?? 35;
+  const air = t.state === 'descending' || t.state === 'hardFall';
+  if (air && t.canopy) drawCanopy(ctx, p.x, p.y - h * 0.45, 1, 42, 30, Math.sin(clock * 1.6 + t.id) * 0.06, true);
+  ctx.save(); ctx.translate(p.x + t.recoil * 2.5, p.y);
+  if (air) ctx.rotate(Math.sin(clock * 2 + t.id) * 0.05);
+  // barrel from the turret mantlet (sprite's turret sits up-left of centre)
+  const bx = -w * 0.18, by = -h * 0.28, len = 30 - t.recoil * 6;
+  ctx.strokeStyle = '#3A2E24'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + Math.cos(t.barrel) * len, by + Math.sin(t.barrel) * len); ctx.stroke();
+  ctx.strokeStyle = '#8D7556'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + Math.cos(t.barrel) * (len - 1), by + Math.sin(t.barrel) * (len - 1)); ctx.stroke();
+  ctx.lineCap = 'butt';
+  if (s) drawSpriteAt(ctx, s, 0, 0, t.hitFlash);
+  else { ctx.fillStyle = '#B48A5A'; ctx.fillRect(-28, -6, 56, 14); ctx.fillRect(-14, -16, 26, 11); }
+  if (t.state === 'aiming') {
+    const k = 1 - clamp(t.stateTimer / 0.95, 0, 1), tip = { x: bx + Math.cos(t.barrel) * len, y: by + Math.sin(t.barrel) * len };
+    ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = `rgba(255,${200 - k * 120},80,${0.35 + k * 0.6})`;
+    ctx.beginPath(); ctx.arc(tip.x, tip.y, 3 + k * 5 + Math.sin(clock * 40) * 1.5, 0, TAU); ctx.fill(); ctx.globalCompositeOperation = 'source-over';
+  }
+  if (!air && t.hp < 2) { ctx.fillStyle = 'rgba(255,120,40,0.7)'; ctx.beginPath(); ctx.arc(w * 0.1 + Math.sin(clock * 20) * 1, -h * 0.4, 2.5, 0, TAU); ctx.fill(); }
+  ctx.restore();
+}
+
+function drawCanopy(ctx: CanvasRenderingContext2D, x: number, y: number, open: number, wide: number, lines: number, swing: number, big = false) {
+  const r = wide * (0.25 + 0.75 * open), hh = r * 0.62 * (0.6 + 0.4 * open);
+  ctx.save(); ctx.translate(x, y); ctx.rotate(swing);
+  ctx.strokeStyle = 'rgba(60,50,40,0.6)'; ctx.lineWidth = 0.8;
+  ctx.beginPath(); ctx.moveTo(-r * 0.92, -lines); ctx.lineTo(0, 0); ctx.lineTo(r * 0.92, -lines); ctx.moveTo(-r * 0.4, -lines - hh * 0.2); ctx.lineTo(0, 0); ctx.lineTo(r * 0.4, -lines - hh * 0.2); ctx.stroke();
+  ctx.translate(0, -lines);
+  ctx.fillStyle = COLORS.canopy; ctx.beginPath(); ctx.moveTo(-r, 0); ctx.bezierCurveTo(-r, -hh * 1.3, r, -hh * 1.3, r, 0);
+  for (let i = 3; i >= -3; i--) ctx.quadraticCurveTo(i * r / 3.5 + r / 7, -hh * 0.18, i * r / 3.5 - r / 7 + (i === -3 ? -r / 7 : 0), 0);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = big ? '#8C6F4A' : COLORS.canopyStripe; ctx.beginPath(); ctx.moveTo(-r * 0.25, 0); ctx.bezierCurveTo(-r * 0.25, -hh * 1.1, r * 0.25, -hh * 1.1, r * 0.25, 0); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(70,50,40,0.55)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(-r, 0); ctx.bezierCurveTo(-r, -hh * 1.3, r, -hh * 1.3, r, 0); ctx.stroke();
+  ctx.restore();
+}
+
+function drawTroopers(ctx: CanvasRenderingContext2D, g: Game, a: number) {
+  for (const t of g.troopers) { if (!t.alive) continue; drawTrooper(ctx, t, pos(t, a), g); }
+}
+function drawTrooper(ctx: CanvasRenderingContext2D, t: Trooper, p: { x: number; y: number }, g: Game) {
+  const air = t.state === 'parachute' || t.state === 'falling' || t.state === 'hardFall';
+  const y = p.y + (air ? 0 : t.depth * 0.4);
+  if (t.state === 'parachute' && t.canopy > 0) drawCanopy(ctx, p.x, y - 8, t.canopy, 17, 18, t.swing);
+  ctx.save(); ctx.translate(p.x, y); ctx.scale(1.3, 1.3);
+  if (t.state === 'parachute') ctx.rotate(t.swing * 0.6);
+  if (t.state === 'hardFall' || t.state === 'falling') ctx.rotate(Math.sin(t.phase * 14) * 0.5);
+  const run = t.state === 'walking' || t.state === 'charging' || t.state === 'climbing';
+  const stunned = t.state === 'stunned';
+  const lean = t.state === 'charging' || t.state === 'climbing' ? -0.35 : t.state === 'windup' ? 0.15 : 0;
+  const stride = run ? Math.sin(t.phase * (t.state === 'walking' ? 13 : 19)) : 0;
+  if (stunned) ctx.rotate(Math.PI / 2 * 0.9);
+  ctx.rotate(lean);
+  ctx.lineCap = 'round';
+  // legs
+  ctx.strokeStyle = COLORS.infantryDark; ctx.lineWidth = 2.6;
+  const flail = t.state === 'hardFall' ? Math.sin(t.phase * 30) * 0.9 : 0;
+  ctx.beginPath(); ctx.moveTo(0, 2); ctx.lineTo(-stride * 3.5 + flail * 3, 9); ctx.moveTo(0, 2); ctx.lineTo(stride * 3.5 - flail * 3, 9); ctx.stroke();
+  // torso
+  ctx.strokeStyle = COLORS.infantry; ctx.lineWidth = 4.2; ctx.beginPath(); ctx.moveTo(0, 2); ctx.lineTo(0, -5); ctx.stroke();
+  // arms + rifle
+  ctx.strokeStyle = COLORS.infantryDark; ctx.lineWidth = 2;
+  if (air && t.state !== 'hardFall') { ctx.beginPath(); ctx.moveTo(0, -4); ctx.lineTo(-4, -10); ctx.moveTo(0, -4); ctx.lineTo(4, -10); ctx.stroke(); }
+  else if (t.state === 'hardFall') { ctx.beginPath(); ctx.moveTo(0, -4); ctx.lineTo(-6, -6 + flail * 4); ctx.moveTo(0, -4); ctx.lineTo(6, -6 - flail * 4); ctx.stroke(); }
+  else {
+    const raise = t.state === 'windup' ? Math.sin(clock * 16 + t.id) * 2 - 4 : 0;
+    ctx.beginPath(); ctx.moveTo(0, -3); ctx.lineTo(-5, -2 + raise); ctx.stroke();
+    ctx.strokeStyle = '#2A221C'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(-1, -1 + raise); ctx.lineTo(-10, -4 + raise * 1.6); ctx.stroke();
+    if (t.state === 'windup' || t.state === 'charging' || t.state === 'climbing') { ctx.fillStyle = '#E8E8E0'; ctx.beginPath(); ctx.arc(-10.5, -4.5 + raise * 1.6, 1, 0, TAU); ctx.fill(); }
+  }
+  // helmet
+  ctx.fillStyle = '#4A5A2C'; ctx.beginPath(); ctx.arc(0, -8, 3.4, Math.PI, 0); ctx.fill();
+  ctx.fillStyle = '#D9A47C'; ctx.beginPath(); ctx.arc(-0.5, -7, 2.2, 0, Math.PI); ctx.fill();
+  ctx.restore();
+  if (stunned) { ctx.fillStyle = COLORS.warning; for (let i = 0; i < 3; i++) { const ang = clock * 6 + i * TAU / 3; ctx.beginPath(); ctx.arc(p.x + Math.cos(ang) * 6, y - 8 + Math.sin(ang) * 2, 1.2, 0, TAU); ctx.fill(); } }
+  if (t.commando && (t.state === 'parachute' || t.state === 'ledge') && g.status === 'active') {
+    ctx.strokeStyle = COLORS.critical; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.6 + 0.4 * Math.sin(clock * 20);
+    ctx.beginPath(); ctx.arc(p.x, y - 4, 13, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1;
+  }
+}
+
+// ---- projectiles ------------------------------------------------------------------
+function drawProjectiles(ctx: CanvasRenderingContext2D, g: Game, a: number) {
+  ctx.globalCompositeOperation = 'lighter';
+  for (const s of g.aaShells) {
+    if (!s.alive) continue;
+    for (let i = 1; i < s.trail.length; i++) {
+      const p0 = s.trail[i - 1]!, p1 = s.trail[i]!, k = i / s.trail.length;
+      ctx.strokeStyle = `rgba(150,240,255,${k * 0.55})`; ctx.lineWidth = 1 + k * 2; ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+    }
+    const p = pos(s, a);
+    const gr = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 7); gr.addColorStop(0, 'rgba(255,255,230,1)'); gr.addColorStop(0.4, 'rgba(160,240,255,0.7)'); gr.addColorStop(1, 'rgba(120,220,255,0)');
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(p.x, p.y, 7, 0, TAU); ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  for (const m of g.mortarShells) {
+    if (!m.alive) continue;
+    ctx.strokeStyle = 'rgba(225,215,240,0.35)'; ctx.lineWidth = 2; ctx.setLineDash([2, 4]); ctx.beginPath();
+    m.trail.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.stroke(); ctx.setLineDash([]);
+    const p = pos(m, a); ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(Math.atan2(m.vy, m.vx));
+    ctx.fillStyle = '#2A2630'; ctx.beginPath(); ctx.ellipse(0, 0, 6, 3.2, 0, 0, TAU); ctx.fill(); ctx.fillStyle = COLORS.mortar; ctx.fillRect(-7, -2, 3, 4); ctx.restore();
+  }
+  for (const pr of g.enemyProjectiles) {
+    if (!pr.alive) continue;
+    const p = pos(pr, a);
+    if (pr.kind === 'missile') {
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(pr.angle);
+      ctx.globalCompositeOperation = 'lighter'; const fl = 8 + Math.sin(clock * 70) * 3;
+      ctx.fillStyle = 'rgba(255,190,90,0.9)'; ctx.beginPath(); ctx.moveTo(-8, -2.5); ctx.lineTo(-8 - fl, 0); ctx.lineTo(-8, 2.5); ctx.closePath(); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = '#E8E2D8'; ctx.beginPath(); ctx.roundRect(-9, -2.4, 16, 4.8, 2.4); ctx.fill();
+      ctx.fillStyle = COLORS.hostile; ctx.beginPath(); ctx.moveTo(7, -2.4); ctx.lineTo(11, 0); ctx.lineTo(7, 2.4); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#C24330'; ctx.beginPath(); ctx.moveTo(-9, -2.4); ctx.lineTo(-12, -6); ctx.lineTo(-5, -2.4); ctx.moveTo(-9, 2.4); ctx.lineTo(-12, 6); ctx.lineTo(-5, 2.4); ctx.fill();
+      ctx.restore();
+      ctx.strokeStyle = `rgba(255,61,110,${0.4 + 0.4 * Math.sin(clock * 30)})`; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(p.x, p.y, 13, 0, TAU); ctx.stroke();
+    } else {
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 1; i < pr.trail.length; i++) { const p0 = pr.trail[i - 1]!, p1 = pr.trail[i]!, k = i / pr.trail.length; ctx.strokeStyle = `rgba(255,120,60,${k * 0.6})`; ctx.lineWidth = 1 + k * 3; ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke(); }
+      const gr = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 9); gr.addColorStop(0, 'rgba(255,240,200,1)'); gr.addColorStop(0.5, 'rgba(255,110,50,0.8)'); gr.addColorStop(1, 'rgba(255,80,40,0)');
+      ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(p.x, p.y, 9, 0, TAU); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+    }
+  }
+}
+
+function drawExplosions(ctx: CanvasRenderingContext2D, g: Game) {
+  for (const e of g.explosions) {
+    if (e.life <= 0) continue;
+    const k = clamp(1 - e.life / e.maxLife, 0, 1);
+    if (e.kind === 'flak') {
+      ctx.fillStyle = `rgba(55,50,50,${0.7 * (1 - k)})`; ctx.beginPath(); ctx.arc(e.x, e.y, e.radius * (0.5 + k), 0, TAU); ctx.fill();
+      continue;
+    }
+    // shock ring
+    ctx.strokeStyle = `rgba(255,240,210,${0.6 * (1 - k)})`; ctx.lineWidth = 3 * (1 - k) + 0.5;
+    ctx.beginPath(); if (e.kind === 'ground' || e.kind === 'big') ctx.ellipse(e.x, e.y, e.radius * (0.4 + k * 1.2), e.radius * (0.4 + k * 1.2) * 0.35, 0, 0, TAU); else ctx.arc(e.x, e.y, e.radius * (0.3 + k), 0, TAU); ctx.stroke();
+    // fireball
+    ctx.globalCompositeOperation = 'lighter';
+    const r = e.radius * (0.35 + 0.5 * Math.sqrt(k)) * (1 - k * 0.4), cy = e.kind === 'ground' || e.kind === 'big' ? e.y - r * 0.5 : e.y;
+    const gr = ctx.createRadialGradient(e.x, cy, 0, e.x, cy, r);
+    gr.addColorStop(0, `rgba(255,250,220,${1 - k})`); gr.addColorStop(0.35, `rgba(255,190,80,${0.9 * (1 - k)})`); gr.addColorStop(0.75, `rgba(230,80,30,${0.6 * (1 - k)})`); gr.addColorStop(1, 'rgba(120,30,10,0)');
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(e.x, cy, r, 0, TAU); ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+  }
+}
+
+function drawParticles(ctx: CanvasRenderingContext2D, g: Game, a: number, front: boolean) {
+  for (const p of g.particles) {
+    if (!p.alive) continue;
+    const isFront = p.kind === 'brass' || (p.kind === 'smoke' && p.x < 230 && p.y < 400 && p.y > 300);
+    if (isFront !== front) continue;
+    drawParticle(ctx, p, a);
+  }
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+}
+const clearCache = new Map<string, string>();
+function clear(c: string) {
+  let v = clearCache.get(c);
+  if (!v) { v = c.startsWith('rgba(') ? c.replace(/,\s*[\d.]+\)$/, ',0)') : 'rgba(0,0,0,0)'; clearCache.set(c, v); }
+  return v;
+}
+function drawParticle(ctx: CanvasRenderingContext2D, p: Particle, a: number) {
+  if (p.life <= 0) return;
+  const x = lerp(p.px, p.x, a), y = lerp(p.py, p.y, a), k = clamp(p.life / p.maxLife, 0, 1);
+  ctx.globalCompositeOperation = p.additive ? 'lighter' : 'source-over';
+  switch (p.kind) {
+    case 'smoke': case 'dust': {
+      // soft puff: solid core fading to transparent edge so overlapping puffs blend into a plume
+      const r = Math.max(0.5, p.size) * 1.35;
+      ctx.globalAlpha = Math.min(1, k * 1.8) * 0.85;
+      const gr = ctx.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, p.color); gr.addColorStop(0.45, p.color); gr.addColorStop(1, clear(p.color));
+      ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); break;
+    }
+    case 'fire': {
+      ctx.globalAlpha = k; const r = Math.max(0.5, p.size);
+      const gr = ctx.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(255,240,200,0.9)'); gr.addColorStop(0.5, 'rgba(255,150,50,0.6)'); gr.addColorStop(1, 'rgba(200,60,20,0)');
+      ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); break;
+    }
+    case 'spark':
+      ctx.globalAlpha = k; ctx.strokeStyle = p.color; ctx.lineWidth = p.size; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - p.vx * 0.03, y - p.vy * 0.03); ctx.stroke(); break;
+    case 'debris': case 'brass':
+      ctx.globalAlpha = Math.min(1, k * 3); ctx.save(); ctx.translate(x, y); ctx.rotate(p.angle); ctx.fillStyle = p.color; ctx.fillRect(-p.size, -p.size * 0.5, p.size * 2, p.size); ctx.restore(); break;
+    case 'rag':
+      ctx.globalAlpha = Math.min(1, k * 2); ctx.save(); ctx.translate(x, y); ctx.rotate(Math.sin(p.angle) * 0.8); ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.moveTo(-p.size, 0); ctx.quadraticCurveTo(0, -p.size * (0.4 + 0.4 * Math.sin(p.angle * 3)), p.size, 0); ctx.quadraticCurveTo(0, p.size * 0.3, -p.size, 0); ctx.fill(); ctx.restore(); break;
+    case 'flash':
+      ctx.globalAlpha = k; ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(x, y, p.size, 0, TAU); ctx.fill(); break;
+  }
+}
+
+// ---- player emplacement ----------------------------------------------------------
+function drawBunker(ctx: CanvasRenderingContext2D, g: Game, dusk: number) {
+  const lost = g.status === 'lost';
+  const sw = g.switchAnim;
+  // Mortar tube: sits left of the AA mount, angle follows the actual ballistic solution.
+  const sol = g.mortarSolution(g.mortarTargetX);
+  const mAng = Math.atan2(sol.vy, sol.vx);
+  const mx = PIVOT.x - 26, my = PIVOT.y + 6;
+  if (!lost) {
+    ctx.save(); ctx.translate(mx, my + g.mortarRecoil * 2); ctx.rotate(mAng);
+    const hot = g.mortarHeat.value;
+    ctx.fillStyle = mixHeat('#5C5A6E', hot); ctx.beginPath(); ctx.roundRect(-3, -4.5, 26, 9, 2); ctx.fill();
+    ctx.fillStyle = '#2C2A36'; ctx.fillRect(21, -5.5, 4, 11);
+    ctx.restore();
+    ctx.strokeStyle = '#3A3644'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(mx - 8, my + 14); ctx.moveTo(mx + 4, my + 2); ctx.lineTo(mx + 10, my + 14); ctx.stroke();
+  }
+  // AA gun: twin barrels on a swivel.
+  if (!lost) {
+    ctx.save(); ctx.translate(PIVOT.x, PIVOT.y); ctx.rotate(-g.aimAngle);
+    const rec = g.aaRecoil * 5, hot = g.aaHeat.value;
+    ctx.fillStyle = mixHeat('#4E5A60', hot);
+    ctx.fillRect(4 - rec, -5, 30, 3.4); ctx.fillRect(4 - rec * 0.7, 1.6, 30, 3.4);
+    ctx.fillStyle = '#2A3236'; ctx.fillRect(32 - rec, -5.6, 4, 4.6); ctx.fillRect(32 - rec * 0.7, 1, 4, 4.6);
+    ctx.fillStyle = '#5E6B70'; ctx.beginPath(); ctx.roundRect(-10, -8, 18, 16, 4); ctx.fill();
+    ctx.fillStyle = '#3B4549'; ctx.fillRect(-14, -3, 6, 10);
+    if (g.muzzleFlash > 0) {
+      ctx.globalCompositeOperation = 'lighter'; const r = 9 + Math.random() * 5;
+      const gr = ctx.createRadialGradient(40, 0, 0, 40, 0, r); gr.addColorStop(0, 'rgba(255,255,230,1)'); gr.addColorStop(0.5, 'rgba(160,240,255,0.8)'); gr.addColorStop(1, 'rgba(120,220,255,0)');
+      ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(40, 0, r, 0, TAU); ctx.fill(); ctx.globalCompositeOperation = 'source-over';
+    }
+    ctx.restore();
+    // pedestal
+    ctx.fillStyle = '#3B4549'; ctx.beginPath(); ctx.moveTo(PIVOT.x - 7, PIVOT.y + 4); ctx.lineTo(PIVOT.x + 7, PIVOT.y + 4); ctx.lineTo(PIVOT.x + 10, PIVOT.y + 18); ctx.lineTo(PIVOT.x - 10, PIVOT.y + 18); ctx.closePath(); ctx.fill();
+  }
+  // Gunner slides between the AA mount and the mortar.
+  if (!lost) {
+    const gx = lerp(PIVOT.x - 14, mx - 12, sw), gy = PIVOT.y + 4 - Math.sin(sw * Math.PI) * 3;
+    ctx.save(); ctx.translate(gx, gy);
+    ctx.strokeStyle = '#2F4A3A'; ctx.lineWidth = 5; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(0, 8); ctx.lineTo(0, -2); ctx.stroke();
+    ctx.strokeStyle = '#263A2E'; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(8, sw > 0.5 ? 2 : -3); ctx.stroke();
+    ctx.fillStyle = '#3E5A44'; ctx.beginPath(); ctx.arc(0, -6, 4.4, Math.PI, 0); ctx.fill(); ctx.fillRect(-5, -6, 10, 1.6);
+    ctx.fillStyle = '#E2B08C'; ctx.beginPath(); ctx.arc(0.6, -4.6, 2.6, 0, Math.PI); ctx.fill();
+    ctx.restore(); ctx.lineCap = 'butt';
+  }
+  // Re-draw the front sandbags over the gun bases so the pit has depth.
+  const src = [assets.plateDay, assets.plateDusk];
+  const fx = 62, fy = 376, fw = 160, fh = 30;
+  for (let i = 0; i < 2; i++) {
+    const img = src[i]; if (!img) continue;
+    const al = i === 0 ? 1 : dusk; if (al <= 0.001) continue;
+    const sxk = img.naturalWidth / W, syk = img.naturalHeight / H;
+    ctx.globalAlpha = al; ctx.drawImage(img, fx * sxk, fy * syk, fw * sxk, fh * syk, fx, fy, fw, fh);
+  }
+  ctx.globalAlpha = 1;
+  // damage: scorch + sparks per missing integrity
+  for (let i = 0; i < 3 - g.integrity; i++) {
+    const x = BUNKER.x - 40 + i * 38, y = BUNKER.y + 2;
+    ctx.fillStyle = 'rgba(20,14,10,0.55)'; ctx.beginPath(); ctx.ellipse(x, y, 16, 7, 0, 0, TAU); ctx.fill();
+    if (Math.random() < 0.15) g.addParticle(x, y - 6, 'smoke', Math.random() * 10 - 5, -30, 1.2, 3, 10, 'rgba(40,34,30,0.5)');
+  }
+}
+function mixHeat(base: string, heat: number) {
+  if (heat < 0.55) return base;
+  const k = clamp((heat - 0.55) / 0.5, 0, 1), b = parseInt(base.slice(1), 16);
+  const r = (b >> 16) & 255, gg = (b >> 8) & 255, bb = b & 255;
+  return `rgb(${Math.round(lerp(r, 255, k * 0.85))},${Math.round(lerp(gg, 110, k * 0.7))},${Math.round(lerp(bb, 50, k * 0.8))})`;
+}
+
+function drawAimAids(ctx: CanvasRenderingContext2D, g: Game) {
+  if (g.status !== 'active') return;
+  if (g.weapon === 'mortar') {
+    const s = g.mortarSolution(g.mortarTargetX), gy = groundAt(g.mortarTargetX);
+    ctx.strokeStyle = 'rgba(200,190,255,0.35)'; ctx.lineWidth = 1.5; ctx.setLineDash([3, 6]); ctx.beginPath();
+    for (let i = 0; i <= 24; i++) { const t = s.t * i / 24, x = s.x0 + s.vx * t, y = s.y0 + s.vy * t + 0.5 * WEAPONS.mortar.gravity * t * t; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+    ctx.stroke(); ctx.setLineDash([]);
+    const pulse = 0.5 + 0.5 * Math.sin(clock * 6);
+    ctx.strokeStyle = `rgba(200,190,255,${0.55 + pulse * 0.3})`; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(g.mortarTargetX, gy, WEAPONS.mortar.lethalOuter, WEAPONS.mortar.lethalOuter * 0.18, 0, 0, TAU); ctx.stroke();
+    ctx.strokeStyle = 'rgba(200,190,255,0.25)'; ctx.beginPath(); ctx.ellipse(g.mortarTargetX, gy, WEAPONS.mortar.stunOuter, WEAPONS.mortar.stunOuter * 0.18, 0, 0, TAU); ctx.stroke();
+  }
+}
+
+function drawWarnings(ctx: CanvasRenderingContext2D, g: Game, _a: number) {
+  for (const j of g.aircraft) {
+    if (j.kind !== 'jet' || j.state !== 'warning') continue;
+    const k = 0.5 + 0.5 * Math.sin(clock * 22);
+    ctx.fillStyle = `rgba(255,197,80,${0.5 + k * 0.5})`;
+    for (let i = 0; i < 2; i++) { const x = W - 12 - i * 12; ctx.beginPath(); ctx.moveTo(x, j.y - 10); ctx.lineTo(x - 10, j.y); ctx.lineTo(x, j.y + 10); ctx.lineTo(x - 4, j.y); ctx.closePath(); ctx.fill(); }
+  }
+  for (const b of g.banzai) {
+    if (b.committed) continue;
+    const k = 0.5 + 0.5 * Math.sin(clock * 20);
+    ctx.fillStyle = `rgba(255,61,110,${0.5 + 0.5 * k})`; ctx.font = '800 13px system-ui'; ctx.textAlign = 'center'; ctx.fillText('!!', RALLY_X + 30, GROUND_Y - 30);
+  }
+}
+
+// ---- grade, HUD -------------------------------------------------------------
+function drawGrade(ctx: CanvasRenderingContext2D, g: Game, dusk: number) {
+  // warm sun haze + vignette
+  const v = ctx.createRadialGradient(W / 2, H * 0.45, H * 0.35, W / 2, H * 0.5, H * 0.95);
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, `rgba(25,10,20,${0.32 + dusk * 0.15})`);
+  ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+  if (g.flash > 0) { ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = g.flash * 0.35; ctx.fillStyle = g.flashColor; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; }
+  if (g.damageVignette > 0) {
+    const r = ctx.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, H * 0.85);
+    r.addColorStop(0, 'rgba(255,40,70,0)'); r.addColorStop(1, `rgba(255,40,70,${g.damageVignette * 0.5})`); ctx.fillStyle = r; ctx.fillRect(0, 0, W, H);
+  }
+  if (g.integrity === 1 && g.status === 'active') {
+    const k = 0.5 + 0.5 * Math.sin(clock * 5);
+    const r = ctx.createRadialGradient(W / 2, H / 2, H * 0.45, W / 2, H / 2, H * 0.9);
+    r.addColorStop(0, 'rgba(255,40,70,0)'); r.addColorStop(1, `rgba(255,40,70,${0.12 + 0.1 * k})`); ctx.fillStyle = r; ctx.fillRect(0, 0, W, H);
+  }
+}
+
+function panel(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+  ctx.fillStyle = COLORS.hudBg; ctx.beginPath(); ctx.roundRect(x, y, w, h, 10); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,240,220,0.12)'; ctx.lineWidth = 1; ctx.stroke();
+}
+function drawHud(ctx: CanvasRenderingContext2D, g: Game) {
+  ctx.textBaseline = 'middle';
+  // Relief clock
+  panel(ctx, 14, 12, 190, 40);
+  const remain = Math.max(0, Math.ceil(MISSION_SECONDS - g.elapsed)), mm = Math.floor(remain / 60), ss = remain % 60;
+  ctx.fillStyle = COLORS.textMuted; ctx.font = '700 10px system-ui'; ctx.textAlign = 'left'; ctx.fillText('RELIEF IN', 26, 25);
+  ctx.fillStyle = remain <= 30 && g.status === 'active' ? COLORS.relief : COLORS.text; ctx.font = '800 22px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillText(`${mm}:${String(ss).padStart(2, '0')}`, 26, 41);
+  // phase progress ticks
+  for (let i = 0; i < PHASES.length; i++) {
+    const s = PHASES[i]!.start, e = PHASES[i + 1]?.start ?? MISSION_SECONDS, k = clamp((g.elapsed - s) / (e - s), 0, 1);
+    const x = 104 + i * 19;
+    ctx.fillStyle = 'rgba(255,240,220,0.18)'; ctx.fillRect(x, 37, 16, 4);
+    ctx.fillStyle = k >= 1 ? COLORS.relief : COLORS.warning; ctx.fillRect(x, 37, 16 * k, 4);
+  }
+  ctx.fillStyle = COLORS.textMuted; ctx.font = '700 10px system-ui'; ctx.fillText(PHASES[Math.max(0, g.phaseIndex)]!.name, 104, 25);
+
+  // Weapons
+  const cx = W / 2; panel(ctx, cx - 150, 12, 300, 40);
+  weaponChip(ctx, cx - 142, 18, 'AA GUN', g.weapon === 'aa', g.aaHeat, WEAPONS.aa.warn, COLORS.friendly);
+  weaponChip(ctx, cx + 4, 18, 'MORTAR', g.weapon === 'mortar', g.mortarHeat, WEAPONS.mortar.warn, COLORS.mortar);
+
+  // Integrity
+  panel(ctx, W - 150, 12, 136, 40);
+  ctx.fillStyle = COLORS.textMuted; ctx.font = '700 10px system-ui'; ctx.textAlign = 'left'; ctx.fillText('POSITION', W - 138, 25);
+  for (let i = 0; i < 3; i++) {
+    const x = W - 138 + i * 38, on = i < g.integrity;
+    ctx.fillStyle = on ? '#D8B57A' : 'rgba(255,61,110,0.25)';
+    for (let r = 0; r < 2; r++) for (let c = 0; c < 2 - r; c++) { ctx.beginPath(); ctx.roundRect(x + c * 14 + r * 7, 42 - r * 7, 13, 6.5, 3); ctx.fill(); }
+    if (!on) { ctx.strokeStyle = COLORS.critical; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x + 2, 34); ctx.lineTo(x + 26, 46); ctx.stroke(); }
+  }
+}
+function weaponChip(ctx: CanvasRenderingContext2D, x: number, y: number, label: string, active: boolean, heat: { value: number; overheated: boolean }, warn: number, color: string) {
+  ctx.globalAlpha = active ? 1 : 0.45;
+  if (active) { ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.beginPath(); ctx.roundRect(x, y, 138, 28, 7); ctx.fill(); ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.stroke(); }
+  ctx.fillStyle = active ? color : COLORS.textMuted; ctx.font = '800 11px system-ui'; ctx.textAlign = 'left'; ctx.fillText(label, x + 8, y + 10);
+  const bw = 122, bx = x + 8, by = y + 18;
+  ctx.fillStyle = 'rgba(255,240,220,0.15)'; ctx.fillRect(bx, by, bw, 5);
+  let c: string = color; if (heat.value > warn) c = COLORS.warning; if (heat.value > 0.85) c = COLORS.heatWarm; if (heat.value > 0.95) c = COLORS.heatHot;
+  ctx.fillStyle = c; ctx.fillRect(bx, by, bw * clamp(heat.value, 0, 1), 5);
+  if (heat.overheated) { ctx.fillStyle = Math.sin(clock * 18) > 0 ? COLORS.heatHot : COLORS.text; ctx.font = '800 10px system-ui'; ctx.textAlign = 'right'; ctx.fillText('VENTING', x + 130, y + 10); }
+  ctx.globalAlpha = 1;
+}
+
+function drawCaption(ctx: CanvasRenderingContext2D, g: Game) {
+  if (!g.caption) return;
+  const a = clamp(g.captionTimer / 0.3, 0, 1);
+  ctx.globalAlpha = a; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = '900 26px system-ui'; ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(20,10,8,0.55)'; ctx.strokeText(g.caption, W / 2, 92);
+  ctx.fillStyle = COLORS.text; ctx.fillText(g.caption, W / 2, 92);
+  if (g.captionSub) { ctx.font = '600 14px system-ui'; ctx.lineWidth = 4; ctx.strokeText(g.captionSub, W / 2, 118); ctx.fillStyle = COLORS.textMuted; ctx.fillText(g.captionSub, W / 2, 118); }
+  ctx.globalAlpha = 1;
+}
+
+function drawFooter(ctx: CanvasRenderingContext2D, g: Game) {
+  const all = g.hintAimed && g.hintFired && g.hintSwitched;
+  const show = g.status === 'active' && g.hintElapsed < 14 && (g.hintElapsed < 6 || !all || g.hintReplay);
+  if (!show) return;
+  const a = clamp((14 - g.hintElapsed) / 1, 0, 1);
+  ctx.globalAlpha = a;
+  ctx.textBaseline = 'middle'; ctx.font = '700 12px system-ui'; ctx.textAlign = 'left';
+  const items: Array<[string, string, boolean]> = [['MOUSE', 'aim', g.hintAimed], ['CLICK / HOLD', 'fire', g.hintFired], ['SPACE / RIGHT-CLICK', 'switch gun ↔ mortar', g.hintSwitched], ['M', 'mute', false], ['H', 'help', false]];
+  const gap = 22, widths = items.map(([k, v]) => ctx.measureText(k).width + 6 + ctx.measureText(v).width);
+  const total = widths.reduce((s, w) => s + w, 0) + gap * (items.length - 1);
+  panel(ctx, W / 2 - total / 2 - 16, H - 44, total + 32, 30);
+  let x = W / 2 - total / 2;
+  items.forEach(([k, v, done], i) => {
+    ctx.fillStyle = done ? COLORS.relief : COLORS.warning; ctx.fillText(k, x, H - 29);
+    const kw = ctx.measureText(k).width; ctx.fillStyle = done ? COLORS.relief : COLORS.text; ctx.font = '500 12px system-ui'; ctx.fillText(v, x + kw + 6, H - 29); ctx.font = '700 12px system-ui';
+    x += widths[i]! + gap;
+  });
+  ctx.globalAlpha = 1;
+}
+
+function drawStatus(ctx: CanvasRenderingContext2D, g: Game) {
+  if (g.status === 'relief' && g.reliefPhase >= 2) {
+    const k = clamp((g.statusTimer - 2.2) / 0.6, 0, 1);
+    ctx.fillStyle = `rgba(10,30,30,${0.35 * k})`; ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = k; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '900 54px system-ui'; ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(10,20,20,0.6)'; ctx.strokeText('RELIEF ARRIVED', W / 2, H / 2 - 40);
+    ctx.fillStyle = COLORS.relief; ctx.fillText('RELIEF ARRIVED', W / 2, H / 2 - 40);
+    ctx.font = '600 17px system-ui'; ctx.fillStyle = COLORS.text; ctx.fillText('You held the ridge for six minutes.', W / 2, H / 2 + 6);
+    if (g.reliefPhase >= 3) { ctx.font = '700 13px system-ui'; ctx.fillStyle = COLORS.textMuted; ctx.globalAlpha = k * (0.6 + 0.4 * Math.sin(clock * 3)); ctx.fillText('CLICK TO DEFEND AGAIN', W / 2, H / 2 + 46); }
+    ctx.globalAlpha = 1;
+  }
+  if (g.status === 'lost') {
+    const k = clamp(g.statusTimer / 0.8, 0, 1);
+    ctx.fillStyle = `rgba(30,5,10,${0.45 * k})`; ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = k; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '900 50px system-ui'; ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(20,0,5,0.6)'; ctx.strokeText('POSITION LOST', W / 2, H / 2 - 40);
+    ctx.fillStyle = COLORS.critical; ctx.fillText('POSITION LOST', W / 2, H / 2 - 40);
+    const held = Math.floor(g.heldFor), mm = Math.floor(held / 60), ss = held % 60, left = Math.ceil(MISSION_SECONDS - g.heldFor);
+    ctx.font = '600 17px system-ui'; ctx.fillStyle = COLORS.text; ctx.fillText(`Held for ${mm}:${String(ss).padStart(2, '0')}. Relief was ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} away.`, W / 2, H / 2 + 6);
+    if (g.canRestart()) { ctx.font = '700 13px system-ui'; ctx.fillStyle = COLORS.textMuted; ctx.globalAlpha = k * (0.6 + 0.4 * Math.sin(clock * 3)); ctx.fillText('CLICK TO TRY AGAIN', W / 2, H / 2 + 46); }
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawCursor(ctx: CanvasRenderingContext2D, g: Game) {
+  const m = g.lastInput.mouse;
+  if (!g.lastInput.focused) return;
+  ctx.save(); ctx.translate(m.x, m.y);
+  if (g.status !== 'active') {
+    ctx.strokeStyle = COLORS.text; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, 0, 5, 0, TAU); ctx.stroke(); ctx.restore(); return;
+  }
+  const col = g.weapon === 'aa' ? COLORS.friendly : COLORS.mortar;
+  const heat = g.weapon === 'aa' ? g.aaHeat : g.mortarHeat;
+  ctx.strokeStyle = 'rgba(10,10,10,0.5)'; ctx.lineWidth = 3.5; reticle(ctx, g.weapon === 'aa');
+  ctx.strokeStyle = heat.overheated ? COLORS.heatHot : col; ctx.lineWidth = 1.6; reticle(ctx, g.weapon === 'aa');
+  // heat arc around the reticle
+  ctx.strokeStyle = heat.value > 0.85 ? COLORS.heatHot : heat.value > 0.65 ? COLORS.warning : 'rgba(255,255,255,0.5)'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(0, 0, 17, -Math.PI / 2, -Math.PI / 2 + TAU * clamp(heat.value, 0, 1)); ctx.stroke();
+  ctx.restore();
+}
+function reticle(ctx: CanvasRenderingContext2D, aa: boolean) {
+  ctx.beginPath();
+  if (aa) { ctx.arc(0, 0, 10, 0, TAU); for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) { ctx.moveTo(dx * 5, dy * 5); ctx.lineTo(dx * 13, dy * 13); } }
+  else { ctx.moveTo(-9, 0); ctx.lineTo(9, 0); ctx.moveTo(0, -12); ctx.lineTo(0, 4); ctx.moveTo(-6, -6); ctx.lineTo(0, 0); ctx.lineTo(6, -6); }
+  ctx.stroke();
+}
