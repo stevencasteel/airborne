@@ -196,6 +196,10 @@ export class AudioManager {
       case 'canopyCut': this.burst(x, 'bandpass', 2400, 1200, 3, 0.18, 0.08); this.tone(x, 'triangle', 700, 300, 0.06, 0.12); break;
       case 'trooperDown': this.tone(x, 'square', 300, 140, 0.04, 0.06); break;
       case 'splat': this.burst(x, 'lowpass', 600, 120, 0.8, 0.22, 0.12); break;
+      case 'crush':
+        this.tone(x, 'sine', 95, 34, 0.45, 0.18);
+        this.burst(x, 'lowpass', 480, 110, 0.9, 0.28, 0.14);
+        break;
       case 'vehicleHit': this.burst(x, 'bandpass', 1800, 700, 2, 0.2, 0.1); this.tone(x, 'square', 180, 120, 0.06, 0.08); break;
       case 'vehicleDestroyed': this.explosion(x, s); break;
       case 'impact': this.explosion(x, s * 0.7); break;

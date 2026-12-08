@@ -403,12 +403,18 @@ export class Game {
           break;
         case 'hardFall':
           t.vy += 520 * dt; t.y += t.vy * dt; t.x += t.vx * dt; t.swing += dt * 9;
+          for (const o of this.troopers) {
+            if (o !== t && o.alive && o.state === 'parachute' && o.canopy > 0.35 && Math.abs(o.x - t.x) < 18 && Math.abs((o.y - 22) - t.y) < 22) {
+              this.cutCanopy(o);
+              this.say('DOMINO CUT!', '', 1.0);
+            }
+          }
           if (t.y >= floor) this.land(t, true);
           break;
         case 'stunned':
           t.stateTimer -= dt;
           if (t.stateTimer <= 0) {
-            if (t.commando && t.x < KNOLL_FOOT_X - 120) { t.state = 'ledge'; t.stateTimer = 1.1; }
+            if (t.commando && t.x < KNOLL_FOOT_X - 120) { t.state = 'ledge'; t.stateTimer = UNITS.commandoLedgeTime; }
             else {
               const grp = t.chargeGroup !== null ? this.banzai.find(b => b.id === t.chargeGroup && !b.resolved) : undefined;
               t.state = grp?.committed ? (t.x <= KNOLL_FOOT_X ? 'climbing' : 'charging') : grp ? 'windup' : 'walking';
@@ -456,12 +462,19 @@ export class Game {
     const fell = groundAt(t.x) - t.fallStartY;
     if (hard && fell > UNITS.lethalFall) {
       this.killTrooper(t, 'splat'); this.events.push({ type: 'splat', x: t.x, y: t.y });
-      // Falling body crushes a buddy underneath: the classic skill shot.
-      for (const o of this.troopers) if (o !== t && o.alive && o.state !== 'parachute' && o.state !== 'falling' && Math.abs(o.x - t.x) < 16) { this.killTrooper(o, 'crush'); this.say('CRUSHED!', '', 0.9); }
+      // Falling body crushes buddies underneath and disrupts nearby windup/rallied troops.
+      let crushed = false;
+      for (const o of this.troopers) {
+        if (o === t || !o.alive || o.state === 'parachute' || o.state === 'falling' || o.state === 'hardFall') continue;
+        const dx = Math.abs(o.x - t.x);
+        if (dx < UNITS.crushRadius) { this.killTrooper(o, 'crush'); crushed = true; }
+        else if (dx < UNITS.crushStunRadius && (o.state === 'windup' || o.state === 'rallied')) { o.state = 'stunned'; o.stateTimer = 0.9; o.vx = 0; }
+      }
+      if (crushed) { this.events.push({ type: 'crush', x: t.x, y: t.y }); this.say('CRUSHED!', '', 0.9); }
       return;
     }
     if (hard) { t.state = 'stunned'; t.stateTimer = 1.3; }
-    else if (t.commando && t.x < KNOLL_FOOT_X - 120) { t.state = 'ledge'; t.stateTimer = 1.1; }
+    else if (t.commando && t.x < KNOLL_FOOT_X - 120) { t.state = 'ledge'; t.stateTimer = UNITS.commandoLedgeTime; }
     else t.state = 'walking';
     for (let i = 0; i < 4; i++) this.addParticle(t.x, t.y + 8, 'dust', this.fx.range(-40, 40), this.fx.range(-25, -5), 0.45, 2, 5, 'rgba(216,176,122,0.5)');
   }
@@ -610,8 +623,9 @@ export class Game {
     });
     for (const t of this.troopers) {
       if (!t.alive) continue;
-      add(sweptHit(s.px, s.py, s.x, s.y, t.px, t.py, t.x, t.y, 6 + s.radius), 2, () => this.killTrooper(t, 'shot'));
-      if (t.state === 'parachute' && t.canopy > 0.5) add(sweptHit(s.px, s.py, s.x, s.y, t.px, t.py - 24, t.x, t.y - 24, 13 + s.radius), 3, () => this.cutCanopy(t));
+      const bodyR = (t.state === 'parachute' || t.state === 'falling' ? 5 : 6) + s.radius;
+      add(sweptHit(s.px, s.py, s.x, s.y, t.px, t.py, t.x, t.y, bodyR), 2, () => this.killTrooper(t, 'shot'));
+      if (t.state === 'parachute' && t.canopy > 0.5) add(sweptHit(s.px, s.py, s.x, s.y, t.px, t.py - 26, t.x, t.y - 26, 16 + s.radius), 3, () => this.cutCanopy(t));
     }
     for (const a of this.aircraft) {
       if (!a.alive || a.state === 'dying' || (a.kind === 'jet' && a.state === 'warning')) continue;

@@ -26,6 +26,9 @@ export const UNITS = {
   tankBarrelOffset: { x: -11.5, y: -9.8 },
   tankBarrelLen: 30,
   commandoDropOffset: 115, // drops on right slope of knoll (x ~255), cleanly inside AA arc
+  commandoLedgeTime: 1.45,
+  crushRadius: 26,
+  crushStunRadius: 38,
   banzaiSizeEarly: 3,
   banzaiSizeLate: 4
 } as const;

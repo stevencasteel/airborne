@@ -192,7 +192,13 @@ function drawHeli(ctx: CanvasRenderingContext2D, h: Aircraft & { kind: 'helicopt
     const k = 0.5 + 0.5 * Math.sin(clock * 30);
     ctx.fillStyle = `rgba(255,197,80,${0.5 + k * 0.5})`; ctx.beginPath(); ctx.moveTo(-6, hh * 0.45); ctx.lineTo(6, hh * 0.45); ctx.lineTo(0, hh * 0.45 + 8); ctx.closePath(); ctx.fill();
   }
-  if (h.commando && !h.commandoDone && g.status === 'active') {
+  if (h.commando && !h.commandoDone && h.state !== 'dying' && g.status === 'active') {
+    const pulse = 0.5 + 0.5 * Math.sin(clock * 18);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = `rgba(255,61,110,${0.45 + 0.55 * pulse})`;
+    ctx.beginPath(); ctx.arc(-w * 0.32, hh * 0.12, 4 + pulse * 1.8, 0, TAU); ctx.fill();
+    ctx.restore();
     ctx.fillStyle = COLORS.critical; ctx.font = '700 10px system-ui'; ctx.textAlign = 'center'; ctx.fillText('!', 0, -hh * 0.5 - 10);
   }
 }
@@ -330,8 +336,13 @@ function drawTrooper(ctx: CanvasRenderingContext2D, t: Trooper, p: { x: number; 
   else {
     const raise = t.state === 'windup' ? Math.sin(clock * 16 + t.id) * 2 - 4 : 0;
     ctx.beginPath(); ctx.moveTo(0, -3); ctx.lineTo(-5, -2 + raise); ctx.stroke();
-    ctx.strokeStyle = '#2A221C'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(-1, -1 + raise); ctx.lineTo(-10, -4 + raise * 1.6); ctx.stroke();
-    if (t.state === 'windup' || t.state === 'charging' || t.state === 'climbing') { ctx.fillStyle = '#E8E8E0'; ctx.beginPath(); ctx.arc(-10.5, -4.5 + raise * 1.6, 1, 0, TAU); ctx.fill(); }
+    if (t.commando && t.state === 'ledge') {
+      ctx.fillStyle = '#3B2820'; ctx.fillRect(-7.5, -3.5, 4.5, 3.8);
+      if (Math.sin(clock * 26) > 0) { ctx.fillStyle = COLORS.critical; ctx.beginPath(); ctx.arc(-5.3, -1.6, 1.5, 0, TAU); ctx.fill(); }
+    } else {
+      ctx.strokeStyle = '#2A221C'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(-1, -1 + raise); ctx.lineTo(-10, -4 + raise * 1.6); ctx.stroke();
+      if (t.state === 'windup' || t.state === 'charging' || t.state === 'climbing') { ctx.fillStyle = '#E8E8E0'; ctx.beginPath(); ctx.arc(-10.5, -4.5 + raise * 1.6, 1, 0, TAU); ctx.fill(); }
+    }
   }
   // helmet
   ctx.fillStyle = '#4A5A2C'; ctx.beginPath(); ctx.arc(0, -8, 3.4, Math.PI, 0); ctx.fill();

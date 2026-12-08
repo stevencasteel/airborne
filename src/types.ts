@@ -6,7 +6,7 @@ export interface InputState { mouse: Vec; fireHeld: boolean; focused: boolean; }
 
 export type GameEventType =
   | 'aaShot' | 'mortarShot' | 'mortarWhistle' | 'overheat' | 'vented' | 'hotSwapVent' | 'impact' | 'vehicleHit' | 'vehicleDestroyed' | 'ricochet'
-  | 'canopyCut' | 'trooperDown' | 'splat' | 'tankFire' | 'tankLock' | 'jetWarning' | 'missileRelease' | 'banzaiWarning'
+  | 'canopyCut' | 'trooperDown' | 'splat' | 'crush' | 'tankFire' | 'tankLock' | 'jetWarning' | 'missileRelease' | 'banzaiWarning'
   | 'commandoWarning' | 'bunkerHit' | 'bunkerDestroyed' | 'relief' | 'friendlyJet' | 'transportDrop' | 'lost';
 export interface GameEvent { type: GameEventType; x?: number; y?: number; strength?: number; }
 
