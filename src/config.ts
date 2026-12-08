@@ -29,6 +29,7 @@ export const UNITS = {
   commandoLedgeTime: 1.45,
   crushRadius: 26,
   crushStunRadius: 38,
+  airMineRadius: 115,
   banzaiSizeEarly: 3,
   banzaiSizeLate: 4
 } as const;

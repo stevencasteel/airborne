@@ -204,6 +204,10 @@ export class AudioManager {
         this.tone(x, 'triangle', 2300, 2600, 0.07, 0.09);
         this.tone(x, 'triangle', 2500, 2100, 0.07, 0.11, 0.09);
         break;
+      case 'airMineDrop':
+        this.tone(x, 'sine', 1320, 1240, 0.08, 0.16);
+        this.tone(x, 'sine', 880, 820, 0.05, 0.22, 0.18);
+        break;
       case 'vehicleHit': this.burst(x, 'bandpass', 1800, 700, 2, 0.2, 0.1); this.tone(x, 'square', 180, 120, 0.06, 0.08); break;
       case 'vehicleDestroyed': this.explosion(x, s); break;
       case 'impact': this.explosion(x, s * 0.7); break;

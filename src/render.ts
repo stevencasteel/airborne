@@ -50,6 +50,7 @@ export function render(ctx: CanvasRenderingContext2D, g: Game, alpha: number, sc
   drawRallyMarker(ctx, g);
   drawTanks(ctx, g, alpha);
   drawTroopers(ctx, g, alpha);
+  drawMines(ctx, g, alpha);
   drawAircraft(ctx, g, alpha);
   drawFriendlies(ctx, g, alpha);
   drawProjectiles(ctx, g, alpha);
@@ -145,6 +146,7 @@ function drawShadows(ctx: CanvasRenderingContext2D, g: Game, a: number) {
   };
   for (const c of g.aircraft) { if (c.kind === 'jet' && c.state === 'warning') continue; const p = pos(c, a); shadow(p.x, p.y, c.kind === 'transport' ? 70 : 34); }
   for (const t of g.troopers) if (t.state === 'parachute' || t.state === 'hardFall' || t.state === 'falling') { const p = pos(t, a); shadow(p.x, p.y, 8); }
+  for (const m of g.mines) if (m.alive) { const p = pos(m, a); shadow(p.x, p.y, 12); }
   for (const t of g.tanks) if (t.state === 'descending' || t.state === 'hardFall') { const p = pos(t, a); shadow(p.x, p.y, 24); }
   ctx.globalAlpha = 1;
 }
@@ -392,6 +394,43 @@ function drawTrooper(ctx: CanvasRenderingContext2D, t: Trooper, p: { x: number; 
   }
 }
 
+function drawMines(ctx: CanvasRenderingContext2D, g: Game, a: number) {
+  for (const m of g.mines) {
+    if (!m.alive) continue;
+    const p = pos(m, a);
+    const swing = Math.sin(clock * 2.1 + m.id) * 0.14;
+    // dark charcoal parachute with crimson trim
+    ctx.save(); ctx.translate(p.x, p.y - 8); ctx.rotate(swing);
+    const r = 18, hh = 11, lines = 16;
+    ctx.strokeStyle = 'rgba(40,36,36,0.7)'; ctx.lineWidth = 0.9;
+    ctx.beginPath(); ctx.moveTo(-r * 0.9, -lines); ctx.lineTo(0, 0); ctx.lineTo(r * 0.9, -lines); ctx.moveTo(-r * 0.35, -lines - hh * 0.15); ctx.lineTo(0, 0); ctx.lineTo(r * 0.35, -lines - hh * 0.15); ctx.stroke();
+    ctx.translate(0, -lines);
+    ctx.fillStyle = '#2B282C'; ctx.beginPath(); ctx.moveTo(-r, 0); ctx.bezierCurveTo(-r, -hh * 1.3, r, -hh * 1.3, r, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#A8263A'; ctx.beginPath(); ctx.moveTo(-r * 0.28, 0); ctx.bezierCurveTo(-r * 0.28, -hh * 1.15, r * 0.28, -hh * 1.15, r * 0.28, 0); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(20,16,18,0.8)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(-r, 0); ctx.bezierCurveTo(-r, -hh * 1.3, r, -hh * 1.3, r, 0); ctx.stroke();
+    ctx.restore();
+
+    // spiked black mine body + pulsing crimson LED
+    ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(swing * 0.5);
+    ctx.strokeStyle = '#1B191D'; ctx.lineWidth = 2;
+    for (let i = 0; i < 8; i++) {
+      const ang = i * (TAU / 8);
+      ctx.beginPath(); ctx.moveTo(Math.cos(ang) * 7, Math.sin(ang) * 7); ctx.lineTo(Math.cos(ang) * 12, Math.sin(ang) * 12); ctx.stroke();
+    }
+    ctx.fillStyle = '#242228'; ctx.beginPath(); ctx.arc(0, 0, 8.5, 0, TAU); ctx.fill();
+    ctx.strokeStyle = '#4B4652'; ctx.lineWidth = 1; ctx.stroke();
+    const pulse = 0.5 + 0.5 * Math.sin(m.pulse * 14);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = `rgba(255,61,110,${0.55 + 0.45 * pulse})`;
+    ctx.beginPath(); ctx.arc(0, 0, 3 + pulse * 1.8, 0, TAU); ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.restore();
+    // outer faint blast hint ring on pulse peak
+    ctx.strokeStyle = `rgba(255,61,110,${0.18 + 0.22 * pulse})`; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 14 + pulse * 2, 0, TAU); ctx.stroke();
+  }
+}
+
 // ---- projectiles ------------------------------------------------------------------
 function drawProjectiles(ctx: CanvasRenderingContext2D, g: Game, a: number) {
   ctx.globalCompositeOperation = 'lighter';
@@ -429,7 +468,8 @@ function drawProjectiles(ctx: CanvasRenderingContext2D, g: Game, a: number) {
       ctx.fillStyle = COLORS.hostile; ctx.beginPath(); ctx.moveTo(7, -2.4); ctx.lineTo(11, 0); ctx.lineTo(7, 2.4); ctx.closePath(); ctx.fill();
       ctx.fillStyle = '#C24330'; ctx.beginPath(); ctx.moveTo(-9, -2.4); ctx.lineTo(-12, -6); ctx.lineTo(-5, -2.4); ctx.moveTo(-9, 2.4); ctx.lineTo(-12, 6); ctx.lineTo(-5, 2.4); ctx.fill();
       ctx.restore();
-      ctx.strokeStyle = `rgba(255,61,110,${0.4 + 0.4 * Math.sin(clock * 30)})`; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(p.x, p.y, 13, 0, TAU); ctx.stroke();
+      const ringRate = pr.weave > 0 ? 48 : 30;
+      ctx.strokeStyle = `rgba(255,61,110,${0.4 + 0.4 * Math.sin(clock * ringRate)})`; ctx.lineWidth = pr.weave > 0 ? 1.8 : 1.5; ctx.beginPath(); ctx.arc(p.x, p.y, 13, 0, TAU); ctx.stroke();
     } else if (pr.kind === 'rocket') {
       ctx.globalCompositeOperation = 'lighter';
       for (let i = 1; i < pr.trail.length; i++) { const p0 = pr.trail[i - 1]!, p1 = pr.trail[i]!, k = i / pr.trail.length; ctx.strokeStyle = `rgba(255,155,75,${k * 0.65})`; ctx.lineWidth = 1 + k * 2.5; ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke(); }
