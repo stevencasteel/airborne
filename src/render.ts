@@ -36,14 +36,20 @@ function getPuff(color: string, fire = false): HTMLCanvasElement {
   return c;
 }
 
+const reducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+  ? window.matchMedia('(prefers-reduced-motion: reduce)')
+  : null;
+
 export function render(ctx: CanvasRenderingContext2D, g: Game, alpha: number, scaleX: number, scaleY: number, dt: number) {
   clock += dt;
   ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
   const dusk = duskAmount(g);
-  drawBackdrop(ctx, dusk);
-  const sx = Math.sin(g.shakePhase) * g.shake * 0.8, sy = Math.cos(g.shakePhase * 1.3) * g.shake * 0.5;
+  const amp = reducedMotion?.matches ? 0 : g.shake * g.shake;
+  const sx = amp > 0.001 ? (Math.sin(g.shakePhase) * 0.65 + Math.sin(g.shakePhase * 1.73 + 1.1) * 0.35) * amp * 6 : 0;
+  const sy = amp > 0.001 ? (Math.cos(g.shakePhase * 1.29 + 0.7) * 0.65 + Math.sin(g.shakePhase * 2.11) * 0.35) * amp * 4.5 : 0;
   ctx.save(); ctx.translate(sx, sy);
+  drawBackdrop(ctx, dusk);
   drawDecals(ctx, g);
   drawCactus(ctx, g);
   drawShadows(ctx, g, alpha);
@@ -72,10 +78,26 @@ export function render(ctx: CanvasRenderingContext2D, g: Game, alpha: number, sc
 function duskAmount(g: Game) { return smoothstep(0.18, 1, g.elapsed / MISSION_SECONDS); }
 
 // ---- world --------------------------------------------------------------------
+function drawPlateWithBleed(ctx: CanvasRenderingContext2D, img: HTMLImageElement) {
+  const pad = 10, iw = img.naturalWidth, ih = img.naturalHeight;
+  ctx.drawImage(img, 0, 0, W, H);
+  // Clamped edge strips prevent black borders during unified world camera shake without zooming.
+  ctx.drawImage(img, 0, 0, iw, 2, -pad, -pad, W + pad * 2, pad);
+  ctx.drawImage(img, 0, ih - 2, iw, 2, -pad, H, W + pad * 2, pad);
+  ctx.drawImage(img, 0, 0, 2, ih, -pad, 0, pad, H);
+  ctx.drawImage(img, iw - 2, 0, 2, ih, W, 0, pad, H);
+}
 function drawBackdrop(ctx: CanvasRenderingContext2D, dusk: number) {
-  if (assets.plateDay) ctx.drawImage(assets.plateDay, 0, 0, W, H);
-  else { const gr = ctx.createLinearGradient(0, 0, 0, GROUND_Y); gr.addColorStop(0, '#3C74B5'); gr.addColorStop(1, '#F2D3A0'); ctx.fillStyle = gr; ctx.fillRect(0, 0, W, H); ctx.fillStyle = '#D9A86A'; ctx.fillRect(0, GROUND_Y - 80, W, 90); ctx.fillStyle = '#5A3A28'; ctx.fillRect(0, GROUND_Y + 8, W, H); drawKnollFallback(ctx); }
-  if (assets.plateDusk && dusk > 0.001) { ctx.globalAlpha = dusk; ctx.drawImage(assets.plateDusk, 0, 0, W, H); ctx.globalAlpha = 1; }
+  if (assets.plateDay) drawPlateWithBleed(ctx, assets.plateDay);
+  else {
+    const pad = 10;
+    const gr = ctx.createLinearGradient(0, -pad, 0, GROUND_Y); gr.addColorStop(0, '#3C74B5'); gr.addColorStop(1, '#F2D3A0');
+    ctx.fillStyle = gr; ctx.fillRect(-pad, -pad, W + pad * 2, H + pad * 2);
+    ctx.fillStyle = '#D9A86A'; ctx.fillRect(-pad, GROUND_Y - 80, W + pad * 2, 90);
+    ctx.fillStyle = '#5A3A28'; ctx.fillRect(-pad, GROUND_Y + 8, W + pad * 2, H + pad);
+    drawKnollFallback(ctx);
+  }
+  if (assets.plateDusk && dusk > 0.001) { ctx.globalAlpha = dusk; drawPlateWithBleed(ctx, assets.plateDusk); ctx.globalAlpha = 1; }
 }
 function drawKnollFallback(ctx: CanvasRenderingContext2D) {
   ctx.fillStyle = '#9A6B45'; ctx.beginPath(); ctx.moveTo(0, H);
@@ -436,7 +458,7 @@ function drawProjectiles(ctx: CanvasRenderingContext2D, g: Game, a: number) {
   ctx.globalCompositeOperation = 'lighter';
   for (const s of g.aaShells) {
     if (!s.alive) continue;
-    const curving = s.turnRate > 0.018;
+    const curving = s.turnRate > 0.008;
     for (let i = 1; i < s.trail.length; i++) {
       const p0 = s.trail[i - 1]!, p1 = s.trail[i]!, k = i / s.trail.length;
       ctx.strokeStyle = curving ? `rgba(220,252,255,${k * 0.85})` : `rgba(150,240,255,${k * 0.55})`;

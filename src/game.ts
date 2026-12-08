@@ -2,7 +2,7 @@ import {
   BUNKER, BUNKER_RADIUS, COLORS, FIXED_DT, GAMEPLAY_SEED, GROUND_Y, KNOLL_FOOT_X, LIMITS, MISSION_SECONDS, MORTAR_ORIGIN, PHASE_TIME, PHASES,
   PIVOT, RALLY_X, RIBBONS, SCHEDULE, TANK_SLOTS, UNITS, W, WEAPONS, groundAt
 } from './config.js';
-import { angleDelta, clamp, dist2, lerp, norm, sweptHit, turnToward } from './collision.js';
+import { clamp, dist2, lerp, norm, sweptHit, turnToward } from './collision.js';
 import { Rng } from './rng.js';
 import type {
   AAShell, Aircraft, AirMine, BanzaiGroup, Decal, EnemyProjectile, Explosion, FriendlyJet, GameEvent, HeatState, Helicopter, InputState, Jet,
@@ -24,6 +24,7 @@ export class Game {
   aaHeat: HeatState = { value: 0, overheated: false, lock: 0, cooldown: 0 };
   mortarHeat: HeatState = { value: 0, overheated: false, lock: 0, cooldown: 0 };
   aimAngle = deg(30);
+  aimDelta = 0;
   mortarTargetX = 520;
   switchAnim = 0;          // 0 = AA station, 1 = mortar station (gunner slides between)
   aaRecoil = 0;
@@ -111,7 +112,7 @@ export class Game {
   reset(seed?: number) {
     this.elapsed = 0; this.status = 'active'; this.statusTimer = 0; this.integrity = 3; this.spawnProtection = 1.2; this.damageGrace = 0;
     this.weapon = 'aa'; this.aaHeat = { value: 0, overheated: false, lock: 0, cooldown: 0 }; this.mortarHeat = { value: 0, overheated: false, lock: 0, cooldown: 0 };
-    this.aimAngle = deg(30); this.mortarTargetX = 520; this.switchAnim = 0; this.aaRecoil = 0; this.mortarRecoil = 0; this.muzzleFlash = 0;
+    this.aimAngle = deg(30); this.aimDelta = 0; this.mortarTargetX = 520; this.switchAnim = 0; this.aaRecoil = 0; this.mortarRecoil = 0; this.muzzleFlash = 0;
     this.fireBuffer = 0; this.ventFlash = 0; this.hitMarker = 0; this.hitMarkerColor = COLORS.fireCore;
     this.nextId = 1;
     const chosen = seed ?? (this.seedProvider ? this.seedProvider() : GAMEPLAY_SEED);
@@ -156,6 +157,7 @@ export class Game {
   banzaiSize() { return this.elapsed < PHASE_TIME.airAlarm ? UNITS.banzaiSizeEarly : UNITS.banzaiSizeLate; }
 
   private triggerHitMarker(color: string) { this.hitMarker = 0.11; this.hitMarkerColor = color; }
+  private addTrauma(amount: number) { this.shake = clamp(Math.max(this.shake, amount), 0, 1); }
 
   private freezeInterpolation() {
     for (const a of this.aircraft) { a.px = a.x; a.py = a.y; }
@@ -172,7 +174,7 @@ export class Game {
   // ---------------------------------------------------------------------------
   update(input: InputState, dt = FIXED_DT) {
     this.lastInput = input;
-    this.shake = Math.max(0, this.shake - dt * 7); this.shakePhase += dt * 40;
+    this.shake = Math.max(0, this.shake - dt * 2.2); this.shakePhase += dt * 32;
     this.flash = Math.max(0, this.flash - dt * 4); this.damageVignette = Math.max(0, this.damageVignette - dt * 1.2);
     this.aaRecoil = Math.max(0, this.aaRecoil - dt * 11); this.mortarRecoil = Math.max(0, this.mortarRecoil - dt * 5); this.muzzleFlash = Math.max(0, this.muzzleFlash - dt);
     this.fireBuffer = Math.max(0, this.fireBuffer - dt);
@@ -185,10 +187,12 @@ export class Game {
 
     if (!this.initialMouse) this.initialMouse = { ...input.mouse };
     else if (Math.abs(input.mouse.x - this.initialMouse.x) + Math.abs(input.mouse.y - this.initialMouse.y) > 6) this.hintAimed = true;
+    const prevAim = this.aimAngle;
     const dx = input.mouse.x - PIVOT.x, dy = PIVOT.y - input.mouse.y;
     const raw = dx < 0 && dy < 0 ? deg(WEAPONS.aa.maxDeg) : Math.atan2(dy, dx);
     const target = clamp(raw, deg(WEAPONS.aa.minDeg), deg(WEAPONS.aa.maxDeg));
     this.aimAngle = turnToward(this.aimAngle, target, deg(WEAPONS.aa.turretDegPerSec) * dt);
+    this.aimDelta = this.status === 'active' && this.weapon === 'aa' ? this.aimAngle - prevAim : 0;
     this.mortarTargetX = clamp(input.mouse.x, WEAPONS.mortar.minX, WEAPONS.mortar.maxX);
 
     if (this.status === 'lost') {
@@ -264,12 +268,13 @@ export class Game {
       if (h.cooldown > 0 || h.overheated || this.aaShells.length >= LIMITS.aaShells) return false;
       const a = this.aimAngle, m = this.muzzlePos();
       const vx = Math.cos(a) * WEAPONS.aa.speed, vy = -Math.sin(a) * WEAPONS.aa.speed;
-      this.aaShells.push({ id: this.id(), kind: 'aa', x: m.x, y: m.y, px: m.x, py: m.y, vx, vy, alive: true, life: WEAPONS.aa.life, angle: Math.atan2(vy, vx), turnRate: 0, initialDx: Math.cos(a), initialDy: -Math.sin(a), radius: WEAPONS.aa.radius, trail: [{ x: m.x, y: m.y }] });
+      const heading = -a;
+      this.aaShells.push({ id: this.id(), kind: 'aa', x: m.x, y: m.y, px: m.x, py: m.y, vx, vy, alive: true, life: WEAPONS.aa.life, angle: heading, initialAngle: heading, turnRate: 0, radius: WEAPONS.aa.radius, trail: [{ x: m.x, y: m.y }] });
       h.cooldown = WEAPONS.aa.interval; h.value = Math.min(1.08, h.value + WEAPONS.aa.heatPerShot);
-      this.aaRecoil = 1; this.muzzleFlash = 0.06; this.shake = Math.max(this.shake, 0.6);
+      this.aaRecoil = 1; this.muzzleFlash = 0.06;
       this.events.push({ type: 'aaShot', x: m.x, y: m.y, strength: h.value }); this.hintFired = true;
       this.addParticle(PIVOT.x - 4, PIVOT.y + 2, 'brass', this.fx.range(-70, -30), this.fx.range(-120, -70), 0.9, 1.6, 0, '#E8C060');
-      if (h.value >= 1) { h.overheated = true; this.everOverheated = true; h.lock = WEAPONS.aa.lockMin; this.events.push({ type: 'overheat', x: PIVOT.x, y: PIVOT.y }); this.shake = Math.max(this.shake, 1); this.sayOnce('heat', 'GUN OVERHEATED', 'Ease off the trigger, or switch to the mortar.', 2); }
+      if (h.value >= 1) { h.overheated = true; this.everOverheated = true; h.lock = WEAPONS.aa.lockMin; this.events.push({ type: 'overheat', x: PIVOT.x, y: PIVOT.y }); this.addTrauma(0.18); this.sayOnce('heat', 'GUN OVERHEATED', 'Ease off the trigger, or switch to the mortar.', 2); }
       return true;
     } else {
       const h = this.mortarHeat;
@@ -277,7 +282,7 @@ export class Game {
       const s = this.mortarSolution(this.mortarTargetX);
       this.mortarShells.push({ id: this.id(), kind: 'mortar', x: s.x0, y: s.y0, px: s.x0, py: s.y0, vx: s.vx, vy: s.vy, alive: true, radius: WEAPONS.mortar.radius, whistled: false, trail: [] });
       h.cooldown = WEAPONS.mortar.interval; h.value = Math.min(1.08, h.value + WEAPONS.mortar.heatPerShot);
-      this.mortarRecoil = 1; this.shake = Math.max(this.shake, 1.6);
+      this.mortarRecoil = 1; this.addTrauma(0.22);
       this.events.push({ type: 'mortarShot', x: s.x0, y: s.y0 }); this.hintFired = true;
       for (let i = 0; i < 7; i++) this.addParticle(s.x0, s.y0 - 4, 'smoke', s.vx * 0.12 + this.fx.range(-30, 30), s.vy * 0.12 + this.fx.range(-30, 10), this.fx.range(0.5, 1.1), 3, 16, 'rgba(225,215,240,0.55)');
       if (h.value >= 1) { h.overheated = true; this.everOverheated = true; h.lock = WEAPONS.mortar.lockMin; this.events.push({ type: 'overheat', x: PIVOT.x, y: PIVOT.y }); }
@@ -649,7 +654,7 @@ export class Game {
   private tankLand(t: Tank, hard: boolean) {
     t.y = GROUND_Y - UNITS.tankH; t.vy = 0; t.canopy = false; t.state = 'driving'; t.slotX = this.chooseTankSlot(t);
     for (let i = 0; i < 12; i++) this.addParticle(t.x + this.fx.range(-20, 20), GROUND_Y - 2, 'dust', this.fx.range(-60, 60), this.fx.range(-50, -10), 0.8, 3, 10, 'rgba(216,176,122,0.55)');
-    this.shake = Math.max(this.shake, 1.2);
+    this.addTrauma(0.22);
     if (hard && GROUND_Y - t.fallStartY > UNITS.tankCrashFall) { this.damageTank(t, 1); t.shotCooldown = 2.4; this.say('HARD LANDING', '', 0.9); }
     else t.shotCooldown = hard ? 1.8 : 1.2;
   }
@@ -707,16 +712,20 @@ export class Game {
 
   // ---- player projectiles -------------------------------------------------------
   private updatePlayerProjectiles(dt: number, collide: boolean) {
+    // Original 1984 Airborne! AA feel: shots travel straight, and moving the mouse
+    // up/down gently nudges the whole airborne stream with your elevation change.
+    const maxStep = deg(WEAPONS.aa.maxNudgeStepDeg);
+    const maxNudge = deg(WEAPONS.aa.maxNudgeDeg);
+    const streamStep = this.status === 'active' && this.weapon === 'aa'
+      ? clamp(this.aimDelta * WEAPONS.aa.nudgeGain, -maxStep, maxStep)
+      : 0;
     for (const s of this.aaShells) {
       if (!s.alive) continue;
       s.px = s.x; s.py = s.y; s.life -= dt; if (s.life <= 0) { this.flak(s.x, s.y); s.alive = false; continue; }
-      const m = this.lastInput.mouse;
-      if (m.y < GROUND_Y + 12 && this.status === 'active') {
+      if (streamStep !== 0) {
         const prevAngle = s.angle;
-        const desired = Math.atan2(m.y - s.y, m.x - s.x);
-        let a = turnToward(s.angle, desired, deg(WEAPONS.aa.steerDegPerSec) * dt);
-        if (Math.cos(a) * s.initialDx + Math.sin(a) * s.initialDy < 0.05) a = s.angle;
-        s.turnRate = Math.abs(angleDelta(prevAngle, a));
+        const a = clamp(s.angle - streamStep, s.initialAngle - maxNudge, s.initialAngle + maxNudge);
+        s.turnRate = Math.abs(a - prevAngle);
         s.angle = a; s.vx = Math.cos(a) * WEAPONS.aa.speed; s.vy = Math.sin(a) * WEAPONS.aa.speed;
       } else {
         s.turnRate = 0;
@@ -950,14 +959,14 @@ export class Game {
     this.pendingDamage = [];
     if (this.spawnProtection > 0 || this.damageGrace > 0) { this.events.push({ type: 'impact', x: BUNKER.x, y: BUNKER.y, strength: 0.6 }); return false; }
     this.integrity--; this.damageGrace = 0.8; this.damageVignette = 1;
-    this.events.push({ type: 'bunkerHit', x: BUNKER.x, y: BUNKER.y, strength: 4 }); this.shake = 7; this.flash = 0.6; this.flashColor = COLORS.critical; this.hitStop = 0.08;
+    this.events.push({ type: 'bunkerHit', x: BUNKER.x, y: BUNKER.y, strength: 4 }); this.addTrauma(0.78); this.flash = 0.6; this.flashColor = COLORS.critical; this.hitStop = 0.08;
     this.explode(BUNKER.x + 10, BUNKER.y - 10, 1.4, 'big');
     const why = { missile: 'MISSILE HIT', tank: 'TANK SHELL HIT', banzai: 'OVERRUN!', commando: 'SATCHEL CHARGE!' }[src];
     if (this.integrity > 0) this.say(why, this.integrity === 1 ? 'One more hit and the position falls.' : 'The sandbags are failing.', 1.8);
     if (this.integrity <= 0) {
       this.integrity = 0; this.status = 'lost'; this.statusTimer = 0;
       this.events.push({ type: 'bunkerDestroyed', x: BUNKER.x, y: BUNKER.y, strength: 6 }); this.events.push({ type: 'lost' });
-      this.shake = 10; this.flash = 1; this.explode(BUNKER.x, BUNKER.y - 10, 3, 'big'); this.addDecal(BUNKER.x, BUNKER.y + 4, 50, 'scorch');
+      this.addTrauma(1); this.flash = 1; this.explode(BUNKER.x, BUNKER.y - 10, 3, 'big'); this.addDecal(BUNKER.x, BUNKER.y + 4, 50, 'scorch');
       this.caption = ''; this.captionTimer = 0;
       return true;
     }
@@ -1057,7 +1066,7 @@ export class Game {
   // ---- cosmetics -------------------------------------------------------------
   explode(x: number, y: number, size: number, kind: Explosion['kind']) {
     this.explosions.push({ x, y, life: 0.42 + size * 0.12, maxLife: 0.42 + size * 0.12, radius: 30 + size * 26, kind });
-    this.shake = Math.max(this.shake, 1 + size * 1.4); this.flashAt(Math.min(0.5, 0.12 + size * 0.1));
+    this.addTrauma(Math.min(0.45, 0.10 + size * 0.14)); this.flashAt(Math.min(0.5, 0.12 + size * 0.1));
     const n = Math.round(8 + size * 10);
     for (let i = 0; i < n; i++) {
       const a = kind === 'ground' || kind === 'big' ? this.fx.range(Math.PI * 1.05, Math.PI * 1.95) : this.fx.range(0, TAU), sp = this.fx.range(40, 150) * (0.7 + size * 0.4);

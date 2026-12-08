@@ -34,7 +34,7 @@ export interface Tank extends Kinematic {
   hp: number; stateTimer: number; slotX: number; shotCooldown: number; recoil: number; hitFlash: number; barrel: number; smokeTimer: number;
 }
 export interface AirMine extends Kinematic { kind: 'airMine'; pulse: number; }
-export interface AAShell extends Kinematic { kind: 'aa'; life: number; angle: number; turnRate: number; initialDx: number; initialDy: number; radius: number; trail: Vec[]; }
+export interface AAShell extends Kinematic { kind: 'aa'; life: number; angle: number; initialAngle: number; turnRate: number; radius: number; trail: Vec[]; }
 export interface MortarShell extends Kinematic { kind: 'mortar'; radius: number; whistled: boolean; trail: Vec[]; }
 export interface TankShell extends Kinematic { kind: 'tankShell'; radius: number; angle: number; trail: Vec[]; }
 export interface Missile extends Kinematic { kind: 'missile'; radius: number; angle: number; weave: number; trail: Vec[]; }

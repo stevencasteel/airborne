@@ -78,7 +78,7 @@ export const WEAPONS = {
   stowedCoolMult: 1.6,
   hotSwapVent: 0.18,
   aa: {
-    speed: 640, radius: 4, life: 1.7, interval: 0.13, muzzle: 30, steerDegPerSec: 125,
+    speed: 640, radius: 4, life: 1.7, interval: 0.13, muzzle: 30, nudgeGain: 1.0, maxNudgeDeg: 30, maxNudgeStepDeg: 10,
     heatPerShot: 0.085, coolIdle: 0.26, coolHeld: 0.1, warn: 0.72, lockMin: 0.7, resumeHeat: 0.36, turretDegPerSec: 620,
     minDeg: -14, maxDeg: 102
   },
