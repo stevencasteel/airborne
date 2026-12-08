@@ -232,7 +232,7 @@ export class Game {
     let idx = 0; for (let i = 0; i < PHASES.length; i++) if (this.elapsed >= PHASES[i]!.start) idx = i;
     if (idx !== this.phaseIndex) {
       this.phaseIndex = idx;
-      const subs = ['Hold the ridge. Relief in six minutes.', 'Paratroops are massing by the cactus.', 'Transports inbound with armor.', 'Enemy jets on the horizon.', 'Everything they have left.'];
+      const subs = ['Hold the ridge. Relief in six minutes.', 'Transports and gunships inbound.', 'Enemy jets and air-mines in the sky.', 'Armor, commandos, and air strikes.', 'Everything they have left.'];
       if (this.elapsed > 0.5 || idx === 0) this.say(PHASES[idx]!.name, subs[idx] ?? '', 2.6);
     }
   }
@@ -305,7 +305,7 @@ export class Game {
     if (busy === 0) {
       let next: SpawnEventState | undefined;
       for (const s of this.schedule) if (!s.done && (!next || s.due < next.due)) next = s;
-      const floor = this.elapsed < PHASE_TIME.heavyDrop ? 2.4 : 1.6;
+      const floor = this.elapsed < PHASE_TIME.heavyDrop ? 1.8 : 1.4;
       if (next && next.due - this.elapsed > floor) next.due = Math.max(this.elapsed + floor, next.time - 6);
     }
   }
@@ -326,11 +326,11 @@ export class Game {
     }
     const lanes = [132, 178, 224] as const;
     const lane = laneIdx !== undefined ? lanes[laneIdx] : this.rng.pick(lanes);
-    const speed = this.elapsed < PHASE_TIME.banzai ? this.rng.range(82, 94)
-      : this.elapsed < PHASE_TIME.heavyDrop ? this.rng.range(92, 106)
+    const speed = this.elapsed < PHASE_TIME.heavyDrop ? this.rng.range(88, 100)
       : this.elapsed < PHASE_TIME.airAlarm ? this.rng.range(96, 110)
-      : this.elapsed < PHASE_TIME.holdLine ? this.rng.range(102, 118)
-      : this.rng.range(108, 124);
+      : this.elapsed < PHASE_TIME.combinedArms ? this.rng.range(102, 116)
+      : this.elapsed < PHASE_TIME.holdLine ? this.rng.range(108, 122)
+      : this.rng.range(114, 128);
     const xs: number[] = [];
     const first = this.rng.range(820, 900);
     for (let i = 0; i < drops; i++) xs.push(first - i * this.rng.range(110, 150));
@@ -409,7 +409,7 @@ export class Game {
             this.spawnGunshipRocket(h.x - 24, h.y + 14, 9);
             this.events.push({ type: 'missileRelease', x: h.x, y: h.y });
           } else {
-            const officer = this.elapsed >= PHASE_TIME.banzai && h.dropXs.length === 3 && h.dropsDone === h.dropXs.length - 1;
+            const officer = h.dropXs.length === 3 && h.dropsDone === h.dropXs.length - 1;
             this.spawnTrooper(h.x, h.y + 18, false, officer);
           }
           h.dropsDone++; h.state = 'flying';
@@ -468,7 +468,7 @@ export class Game {
   slotX(slot: number) { return RALLY_X + (slot % 6) * 13 + Math.floor(slot / 6) * 6; }
 
   private updateTroopers(dt: number) {
-    const speed = this.elapsed < PHASE_TIME.heavyDrop ? 50 : this.elapsed < PHASE_TIME.holdLine ? 60 : 68;
+    const speed = this.elapsed < PHASE_TIME.heavyDrop ? 54 : this.elapsed < PHASE_TIME.combinedArms ? 62 : 70;
     for (const t of this.troopers) {
       if (!t.alive) continue;
       t.px = t.x; t.py = t.y; t.phase += dt;
@@ -519,7 +519,8 @@ export class Game {
         case 'rallied': t.vx = 0; break;
         case 'windup': t.vx = 0; break;
         case 'charging': {
-          t.vx = (this.elapsed < PHASE_TIME.airAlarm ? -120 : -135) * t.speedMult; t.x += t.vx * dt; t.y = groundAt(t.x) - UNITS.trooperH;
+          const baseCharge = this.elapsed < PHASE_TIME.airAlarm ? -124 : this.elapsed < PHASE_TIME.holdLine ? -135 : -142;
+          t.vx = baseCharge * t.speedMult; t.x += t.vx * dt; t.y = groundAt(t.x) - UNITS.trooperH;
           if (this.fx.next() < dt * 10) this.addParticle(t.x + 4, t.y + 8, 'dust', this.fx.range(10, 40), this.fx.range(-20, -5), 0.5, 2, 5, 'rgba(216,176,122,0.5)');
           if (t.x <= KNOLL_FOOT_X) t.state = 'climbing';
           break;
@@ -572,10 +573,10 @@ export class Game {
     const effectiveSize = hasOfficer ? Math.max(2, this.banzaiSize() - 1) : this.banzaiSize();
     if (ready.length >= effectiveSize && !this.banzai.some(g => !g.committed && !g.resolved)) {
       const members = ready.slice(0, effectiveSize);
-      const baseWindup = this.elapsed < PHASE_TIME.banzai ? 1.0
-        : this.elapsed < PHASE_TIME.heavyDrop ? 0.95
-        : this.elapsed < PHASE_TIME.airAlarm ? 0.90
-        : this.elapsed < PHASE_TIME.holdLine ? 0.80 : 0.72;
+      const baseWindup = this.elapsed < PHASE_TIME.heavyDrop ? 0.95
+        : this.elapsed < PHASE_TIME.airAlarm ? 0.88
+        : this.elapsed < PHASE_TIME.combinedArms ? 0.82
+        : this.elapsed < PHASE_TIME.holdLine ? 0.74 : 0.68;
       const g: BanzaiGroup = { id: this.id(), members: members.map(t => t.id), timer: Math.max(0.45, baseWindup - (hasOfficer ? 0.15 : 0)), committed: false, resolved: false };
       this.banzai.push(g);
       for (const t of members) { t.chargeGroup = g.id; t.state = 'windup'; }
@@ -642,7 +643,7 @@ export class Game {
         t.stateTimer -= dt;
         if (t.stateTimer <= 0) {
           const mx = bx + Math.cos(t.barrel) * UNITS.tankBarrelLen, my = by + Math.sin(t.barrel) * UNITS.tankBarrelLen;
-          this.spawnTankShell(mx, my); t.recoil = 1; t.state = 'recovery'; t.stateTimer = this.elapsed < PHASE_TIME.holdLine ? 1.8 : 1.45;
+          this.spawnTankShell(mx, my); t.recoil = 1; t.state = 'recovery'; t.stateTimer = this.elapsed < PHASE_TIME.combinedArms ? 1.75 : this.elapsed < PHASE_TIME.holdLine ? 1.55 : 1.35;
           this.events.push({ type: 'tankFire', x: t.x, y: t.y }); this.flashAt(0.15);
           for (let i = 0; i < 6; i++) this.addParticle(mx, my, 'smoke', Math.cos(t.barrel) * 60 + this.fx.range(-20, 20), Math.sin(t.barrel) * 60 + this.fx.range(-20, 20), 0.8, 3, 12, 'rgba(70,60,55,0.5)');
         }
