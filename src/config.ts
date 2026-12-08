@@ -61,7 +61,7 @@ export const COLORS = {
 } as const;
 
 export const LIMITS = {
-  aaShells: 12, mortarShells: 4, enemyProjectiles: 14, helicopters: 5, transports: 2, jets: 2, infantry: 16, tanks: 3, particles: 900, decals: 36
+  aaShells: 12, mortarShells: 4, enemyProjectiles: 14, helicopters: 6, transports: 2, jets: 2, infantry: 16, tanks: 3, particles: 900, decals: 36
 } as const;
 
 export const WEAPONS = {
@@ -79,7 +79,7 @@ export const WEAPONS = {
 } as const;
 
 export type SpawnKind = 'helicopter' | 'transport' | 'jet';
-export interface SpawnSpec { time: number; kind: SpawnKind; drops?: 1 | 2 | 3; exact?: boolean; phaseEnd: number; commando?: boolean; lane?: 0 | 1 | 2; }
+export interface SpawnSpec { time: number; kind: SpawnKind; drops?: 1 | 2 | 3; exact?: boolean; phaseEnd: number; commando?: boolean; lane?: 0 | 1 | 2; variant?: 'troop' | 'gunship'; }
 
 // Authored six-minute mission. Everything enters from the right, as in the original.
 export const PHASES = [
@@ -88,36 +88,76 @@ export const PHASES = [
 ] as const;
 
 export const SCHEDULE: SpawnSpec[] = [
-  { time: 3, kind: 'helicopter', drops: 1, phaseEnd: 72, exact: true, lane: 1 }, { time: 12, kind: 'helicopter', drops: 1, phaseEnd: 72 },
-  { time: 22, kind: 'helicopter', drops: 2, phaseEnd: 72 }, { time: 33, kind: 'helicopter', drops: 1, phaseEnd: 72 },
-  { time: 42, kind: 'helicopter', drops: 2, phaseEnd: 72, exact: true }, { time: 45.5, kind: 'helicopter', drops: 1, phaseEnd: 72, exact: true },
-  { time: 56, kind: 'helicopter', drops: 2, phaseEnd: 72 }, { time: 64, kind: 'helicopter', drops: 1, phaseEnd: 72 },
-  { time: 74, kind: 'helicopter', drops: 2, phaseEnd: 145 }, { time: 84, kind: 'helicopter', drops: 2, phaseEnd: 145, exact: true },
-  { time: 87.5, kind: 'helicopter', drops: 1, phaseEnd: 145, exact: true }, { time: 97, kind: 'helicopter', drops: 3, phaseEnd: 145 },
-  { time: 107, kind: 'helicopter', drops: 1, phaseEnd: 145 }, { time: 113, kind: 'helicopter', drops: 2, phaseEnd: 145, exact: true },
-  { time: 116.5, kind: 'helicopter', drops: 2, phaseEnd: 145, exact: true }, { time: 127, kind: 'helicopter', drops: 3, phaseEnd: 145 },
+  // Phase 0: CONTACT (0:00-1:12)
+  { time: 3, kind: 'helicopter', drops: 1, phaseEnd: 72, exact: true, lane: 1 },
+  { time: 10, kind: 'helicopter', drops: 1, phaseEnd: 72 },
+  { time: 19, kind: 'helicopter', drops: 2, phaseEnd: 72 },
+  { time: 33, kind: 'helicopter', drops: 1, phaseEnd: 72 },
+  { time: 42, kind: 'helicopter', drops: 2, phaseEnd: 72, exact: true },
+  { time: 45.5, kind: 'helicopter', drops: 1, phaseEnd: 72, exact: true },
+  { time: 51, kind: 'helicopter', drops: 2, phaseEnd: 72 },
+  { time: 56, kind: 'helicopter', drops: 2, phaseEnd: 72 },
+  { time: 64, kind: 'helicopter', drops: 1, phaseEnd: 72 },
+  // Phase 1: BANZAI (1:12-2:25)
+  { time: 74, kind: 'helicopter', drops: 2, phaseEnd: 145 },
+  { time: 84, kind: 'helicopter', drops: 2, phaseEnd: 145, exact: true },
+  { time: 87.5, kind: 'helicopter', drops: 1, phaseEnd: 145, exact: true },
+  { time: 97, kind: 'helicopter', drops: 3, phaseEnd: 145 },
+  { time: 107, kind: 'helicopter', drops: 1, phaseEnd: 145 },
+  { time: 113, kind: 'helicopter', drops: 2, phaseEnd: 145, exact: true },
+  { time: 116.5, kind: 'helicopter', drops: 2, phaseEnd: 145, exact: true },
+  { time: 127, kind: 'helicopter', drops: 3, phaseEnd: 145 },
   { time: 137, kind: 'helicopter', drops: 1, phaseEnd: 145, commando: true },
-  { time: 148, kind: 'transport', phaseEnd: 226, exact: true }, { time: 160, kind: 'helicopter', drops: 2, phaseEnd: 226 },
-  { time: 171, kind: 'helicopter', drops: 2, phaseEnd: 226, exact: true }, { time: 182, kind: 'transport', phaseEnd: 226, exact: true },
-  { time: 192, kind: 'helicopter', drops: 1, phaseEnd: 226, commando: true }, { time: 196, kind: 'helicopter', drops: 2, phaseEnd: 226 },
-  { time: 208, kind: 'transport', phaseEnd: 226, exact: true }, { time: 216, kind: 'helicopter', drops: 3, phaseEnd: 226 },
-  { time: 229, kind: 'helicopter', drops: 2, phaseEnd: 304 }, { time: 236, kind: 'jet', phaseEnd: 304, exact: true },
-  { time: 244, kind: 'helicopter', drops: 2, phaseEnd: 304 }, { time: 250, kind: 'transport', phaseEnd: 304, exact: true },
-  { time: 259, kind: 'helicopter', drops: 1, phaseEnd: 304, commando: true }, { time: 266, kind: 'jet', phaseEnd: 304, exact: true },
-  { time: 272, kind: 'helicopter', drops: 3, phaseEnd: 304 }, { time: 282, kind: 'transport', phaseEnd: 304, exact: true },
-  { time: 290, kind: 'jet', phaseEnd: 304, exact: true }, { time: 296, kind: 'helicopter', drops: 2, phaseEnd: 304 },
-  { time: 306, kind: 'helicopter', drops: 2, phaseEnd: 360, exact: true }, { time: 309.5, kind: 'helicopter', drops: 2, phaseEnd: 360, exact: true },
-  { time: 316, kind: 'transport', phaseEnd: 360, exact: true }, { time: 323, kind: 'jet', phaseEnd: 360, exact: true },
-  { time: 329, kind: 'helicopter', drops: 1, phaseEnd: 360, commando: true }, { time: 333, kind: 'helicopter', drops: 3, phaseEnd: 360 },
-  { time: 340, kind: 'transport', phaseEnd: 360, exact: true }, { time: 345, kind: 'jet', phaseEnd: 360, exact: true },
-  { time: 349, kind: 'helicopter', drops: 2, phaseEnd: 360, exact: true }, { time: 352, kind: 'jet', phaseEnd: 360, exact: true },
-  // reinforcement waves layered over the authored beats
-  { time: 155, kind: 'helicopter', drops: 2, phaseEnd: 226 }, { time: 186, kind: 'helicopter', drops: 3, phaseEnd: 226 },
-  { time: 203, kind: 'helicopter', drops: 2, phaseEnd: 226 }, { time: 222, kind: 'helicopter', drops: 2, phaseEnd: 226 },
-  { time: 239, kind: 'helicopter', drops: 3, phaseEnd: 304 }, { time: 253, kind: 'helicopter', drops: 2, phaseEnd: 304 },
-  { time: 263, kind: 'helicopter', drops: 2, phaseEnd: 304 }, { time: 278, kind: 'helicopter', drops: 3, phaseEnd: 304 },
-  { time: 286, kind: 'helicopter', drops: 2, phaseEnd: 304 }, { time: 300, kind: 'transport', phaseEnd: 304, exact: true },
-  { time: 313, kind: 'helicopter', drops: 3, phaseEnd: 360 }, { time: 320, kind: 'helicopter', drops: 2, phaseEnd: 360 },
-  { time: 326, kind: 'transport', phaseEnd: 360, exact: true }, { time: 337, kind: 'jet', phaseEnd: 360, exact: true },
-  { time: 342, kind: 'helicopter', drops: 3, phaseEnd: 360 }, { time: 355, kind: 'helicopter', drops: 2, phaseEnd: 360 }
+  // Phase 2: HEAVY DROP (2:25-3:46)
+  { time: 148, kind: 'transport', phaseEnd: 226, exact: true },
+  { time: 155, kind: 'helicopter', drops: 2, phaseEnd: 226 },
+  { time: 160, kind: 'helicopter', drops: 2, phaseEnd: 226 },
+  { time: 166, kind: 'helicopter', variant: 'gunship', phaseEnd: 226, exact: true },
+  { time: 171, kind: 'helicopter', drops: 2, phaseEnd: 226, exact: true },
+  { time: 182, kind: 'transport', phaseEnd: 226, exact: true },
+  { time: 186, kind: 'helicopter', drops: 3, phaseEnd: 226 },
+  { time: 192, kind: 'helicopter', drops: 1, phaseEnd: 226, commando: true },
+  { time: 196, kind: 'helicopter', drops: 2, phaseEnd: 226 },
+  { time: 203, kind: 'helicopter', drops: 2, phaseEnd: 226 },
+  { time: 208, kind: 'transport', phaseEnd: 226, exact: true },
+  { time: 212, kind: 'helicopter', variant: 'gunship', phaseEnd: 226, exact: true },
+  { time: 216, kind: 'helicopter', drops: 3, phaseEnd: 226 },
+  { time: 222, kind: 'helicopter', drops: 2, phaseEnd: 226 },
+  // Phase 3: AIR ALARM (3:46-5:04)
+  { time: 229, kind: 'helicopter', drops: 2, phaseEnd: 304 },
+  { time: 236, kind: 'jet', phaseEnd: 304, exact: true },
+  { time: 239, kind: 'helicopter', drops: 3, phaseEnd: 304 },
+  { time: 244, kind: 'helicopter', drops: 2, phaseEnd: 304 },
+  { time: 250, kind: 'transport', phaseEnd: 304, exact: true },
+  { time: 253, kind: 'helicopter', drops: 2, phaseEnd: 304 },
+  { time: 254, kind: 'helicopter', variant: 'gunship', phaseEnd: 304, exact: true },
+  { time: 259, kind: 'helicopter', drops: 1, phaseEnd: 304, commando: true },
+  { time: 263, kind: 'helicopter', drops: 2, phaseEnd: 304 },
+  { time: 266, kind: 'jet', phaseEnd: 304, exact: true },
+  { time: 272, kind: 'helicopter', drops: 3, phaseEnd: 304 },
+  { time: 278, kind: 'helicopter', drops: 3, phaseEnd: 304 },
+  { time: 282, kind: 'transport', phaseEnd: 304, exact: true },
+  { time: 286, kind: 'helicopter', drops: 2, phaseEnd: 304 },
+  { time: 290, kind: 'jet', phaseEnd: 304, exact: true },
+  { time: 296, kind: 'helicopter', drops: 2, phaseEnd: 304 },
+  { time: 300, kind: 'transport', phaseEnd: 304, exact: true },
+  // Phase 4: HOLD THE LINE (5:04-6:00)
+  { time: 306, kind: 'helicopter', drops: 2, phaseEnd: 360, exact: true },
+  { time: 309.5, kind: 'helicopter', drops: 2, phaseEnd: 360, exact: true },
+  { time: 313, kind: 'helicopter', drops: 3, phaseEnd: 360 },
+  { time: 314, kind: 'helicopter', variant: 'gunship', phaseEnd: 360, exact: true },
+  { time: 316, kind: 'transport', phaseEnd: 360, exact: true },
+  { time: 320, kind: 'helicopter', drops: 2, phaseEnd: 360 },
+  { time: 323, kind: 'jet', phaseEnd: 360, exact: true },
+  { time: 326, kind: 'transport', phaseEnd: 360, exact: true },
+  { time: 329, kind: 'helicopter', drops: 1, phaseEnd: 360, commando: true },
+  { time: 333, kind: 'helicopter', drops: 3, phaseEnd: 360 },
+  { time: 337, kind: 'jet', phaseEnd: 360, exact: true },
+  { time: 338, kind: 'helicopter', variant: 'gunship', phaseEnd: 360, exact: true },
+  { time: 340, kind: 'transport', phaseEnd: 360, exact: true },
+  { time: 342, kind: 'helicopter', drops: 3, phaseEnd: 360 },
+  { time: 345, kind: 'jet', phaseEnd: 360, exact: true },
+  { time: 349, kind: 'helicopter', drops: 2, phaseEnd: 360, exact: true },
+  { time: 352, kind: 'jet', phaseEnd: 360, exact: true },
+  { time: 355, kind: 'helicopter', drops: 2, phaseEnd: 360 }
 ];

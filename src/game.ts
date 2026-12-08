@@ -90,7 +90,7 @@ export class Game {
     const d = new Date(); this.christmas = d.getMonth() === 11 && d.getDate() >= 24 && d.getDate() <= 26;
     this.schedule = SCHEDULE.map(s => ({
       time: s.time, due: s.time + (s.exact ? 0 : this.rng.range(-1.5, 1.5)), kind: s.kind, drops: s.drops ?? 1,
-      phaseEnd: s.phaseEnd, commando: s.commando ?? false, lane: s.lane, done: false
+      phaseEnd: s.phaseEnd, commando: s.commando ?? false, lane: s.lane, variant: s.variant ?? 'troop', done: false
     })).sort((a, b) => a.due - b.due);
   }
 
@@ -248,8 +248,8 @@ export class Game {
   private processSchedule() {
     for (const s of this.schedule) {
       if (s.done || s.due > this.elapsed) continue;
-      if (this.atCap(s.kind)) { s.due += 0.75; if (s.due >= s.phaseEnd) s.done = true; continue; }
-      if (s.kind === 'helicopter') this.spawnHelicopter(s.drops, s.commando, s.lane);
+      if (this.atCap(s.kind)) { s.due += 0.5; if (s.due >= s.phaseEnd) s.done = true; continue; }
+      if (s.kind === 'helicopter') this.spawnHelicopter(s.drops, s.commando, s.lane, s.variant);
       else if (s.kind === 'transport') this.spawnTransport();
       else this.spawnJet();
       s.done = true;
@@ -268,15 +268,27 @@ export class Game {
     return live >= (kind === 'helicopter' ? LIMITS.helicopters : kind === 'transport' ? LIMITS.transports : LIMITS.jets);
   }
 
-  private spawnHelicopter(drops: number, commando: boolean, laneIdx: 0 | 1 | 2 | undefined) {
+  private spawnHelicopter(drops: number, commando: boolean, laneIdx: 0 | 1 | 2 | undefined, variant: 'troop' | 'gunship' = 'troop') {
+    const x = W + 60;
+    if (variant === 'gunship') {
+      const lane = 248, speed = this.rng.range(92, 108);
+      this.aircraft.push({
+        id: this.id(), kind: 'helicopter', variant: 'gunship', hp: 2, maxHp: 2, x, y: lane, px: x, py: lane, vx: -speed, vy: 0, alive: true,
+        speed, lane, dropXs: [this.rng.range(560, 680)], dropsDone: 0, dropTell: 0, commando: false, commandoDone: false, state: 'flying', spin: 0, tilt: 0, hitFlash: 0, smokeTimer: 0
+      });
+      return;
+    }
     const lanes = [132, 178, 224] as const;
     const lane = laneIdx !== undefined ? lanes[laneIdx] : this.rng.pick(lanes);
-    const speed = this.elapsed < PHASE_TIME.banzai ? this.rng.range(80, 92) : this.elapsed < PHASE_TIME.airAlarm ? this.rng.range(90, 104) : this.rng.range(100, 116);
+    const speed = this.elapsed < PHASE_TIME.banzai ? this.rng.range(82, 94)
+      : this.elapsed < PHASE_TIME.heavyDrop ? this.rng.range(92, 106)
+      : this.elapsed < PHASE_TIME.airAlarm ? this.rng.range(96, 110)
+      : this.elapsed < PHASE_TIME.holdLine ? this.rng.range(102, 118)
+      : this.rng.range(108, 124);
     const xs: number[] = [];
     const first = this.rng.range(820, 900);
     for (let i = 0; i < drops; i++) xs.push(first - i * this.rng.range(110, 150));
-    const x = W + 60;
-    this.aircraft.push({ id: this.id(), kind: 'helicopter', hp: 1, maxHp: 1, x, y: lane, px: x, py: lane, vx: -speed, vy: 0, alive: true, speed, lane, dropXs: xs, dropsDone: 0, dropTell: 0, commando, commandoDone: false, state: 'flying', spin: 0, tilt: 0, hitFlash: 0, smokeTimer: 0 });
+    this.aircraft.push({ id: this.id(), kind: 'helicopter', variant: 'troop', hp: 1, maxHp: 1, x, y: lane, px: x, py: lane, vx: -speed, vy: 0, alive: true, speed, lane, dropXs: xs, dropsDone: 0, dropTell: 0, commando, commandoDone: false, state: 'flying', spin: 0, tilt: 0, hitFlash: 0, smokeTimer: 0 });
   }
   private spawnTransport() {
     const x = W + 120, y = this.rng.pick([118, 150] as const);
@@ -327,7 +339,16 @@ export class Game {
   private updateHelicopter(h: Helicopter, dt: number) {
     const active = this.status === 'active';
     const tx = h.dropXs[h.dropsDone];
-    if (active && h.state === 'flying' && tx !== undefined && h.x <= tx) { h.state = 'dropTell'; h.dropTell = 0.4; }
+    if (active && h.state === 'flying' && tx !== undefined && h.x <= tx) {
+      h.state = 'dropTell';
+      if (h.variant === 'gunship') {
+        h.dropTell = 1.15;
+        this.events.push({ type: 'tankLock', x: h.x, y: h.y });
+        this.sayOnce('gunship', 'GUNSHIP INBOUND', 'Focus AA to flinch it, or direct-hit it with the mortar.', 2.4);
+      } else {
+        h.dropTell = 0.4;
+      }
+    }
     if (active && h.state === 'flying' && h.commando && !h.commandoDone && h.x <= BUNKER.x + UNITS.commandoDropOffset) {
       h.commandoDone = true; this.spawnTrooper(h.x, h.y + 18, true);
       this.events.push({ type: 'commandoWarning', x: h.x, y: h.y }); this.say('COMMANDO DROP', 'Shoot the chute before he reaches the sandbags!', 1.8);
@@ -336,7 +357,17 @@ export class Game {
       if (!active) { h.state = 'flying'; }
       else {
         h.vx = lerp(h.vx, 0, Math.min(1, dt * 8)); h.dropTell -= dt; h.x += h.vx * dt; h.tilt = lerp(h.tilt, 0.12, dt * 6);
-        if (h.dropTell <= 0) { this.spawnTrooper(h.x, h.y + 18, false); h.dropsDone++; h.state = 'flying'; }
+        if (h.dropTell <= 0) {
+          if (h.variant === 'gunship') {
+            this.spawnGunshipRocket(h.x - 24, h.y + 8, -9);
+            this.spawnGunshipRocket(h.x - 24, h.y + 14, 9);
+            this.events.push({ type: 'missileRelease', x: h.x, y: h.y });
+          } else {
+            const officer = this.elapsed >= PHASE_TIME.banzai && h.dropXs.length === 3 && h.dropsDone === h.dropXs.length - 1;
+            this.spawnTrooper(h.x, h.y + 18, false, officer);
+          }
+          h.dropsDone++; h.state = 'flying';
+        }
       }
     } else {
       h.vx = lerp(h.vx, -h.speed, Math.min(1, dt * 2)); h.x += h.vx * dt; h.tilt = lerp(h.tilt, -0.08, dt * 3);
@@ -371,10 +402,10 @@ export class Game {
   }
 
   // ---- infantry ---------------------------------------------------------------
-  private spawnTrooper(x: number, y: number, commando: boolean) {
+  private spawnTrooper(x: number, y: number, commando: boolean, officer = false) {
     if (!commando && this.troopers.filter(t => t.alive).length >= LIMITS.infantry) return;
     const drift = commando ? this.rng.range(-10, -2) : this.rng.range(-8, 4);
-    this.troopers.push({ id: this.id(), kind: 'trooper', x, y, px: x, py: y, vx: this.rng.range(-20, -6), vy: 60, alive: true, state: 'falling', stateTimer: 0.3, canopy: 0, fallStartY: y, drift, chargeGroup: null, slot: -1, depth: this.rng.range(-3, 4), phase: this.rng.range(0, TAU), swing: 0, commando });
+    this.troopers.push({ id: this.id(), kind: 'trooper', x, y, px: x, py: y, vx: this.rng.range(-20, -6), vy: 60, alive: true, state: 'falling', stateTimer: 0.3, canopy: 0, fallStartY: y, drift, chargeGroup: null, slot: -1, depth: this.rng.range(-3, 4), phase: this.rng.range(0, TAU), swing: 0, commando, officer });
   }
   private freeSlot() {
     const used = new Set(this.troopers.filter(t => t.alive && t.slot >= 0).map(t => t.slot));
@@ -424,8 +455,10 @@ export class Game {
         case 'walking': {
           if (t.slot < 0) t.slot = this.freeSlot();
           const goal = this.slotX(t.slot), dir = Math.sign(goal - t.x);
-          if (Math.abs(goal - t.x) <= speed * dt) { t.x = goal; t.vx = 0; t.state = 'rallied'; }
-          else { t.vx = dir * speed; t.x += t.vx * dt; }
+          if (Math.abs(goal - t.x) <= speed * dt) {
+            t.x = goal; t.vx = 0; t.state = 'rallied';
+            if (t.officer) this.events.push({ type: 'officerWhistle', x: t.x, y: t.y });
+          } else { t.vx = dir * speed; t.x += t.vx * dt; }
           t.y = groundAt(t.x) - UNITS.trooperH;
           break;
         }
@@ -480,11 +513,16 @@ export class Game {
   }
 
   private updateBanzai(dt: number) {
-    const size = this.banzaiSize();
-    const ready = this.troopers.filter(t => t.alive && t.state === 'rallied' && t.chargeGroup === null).sort((a, b) => a.x - b.x);
-    if (ready.length >= size && !this.banzai.some(g => !g.committed && !g.resolved)) {
-      const members = ready.slice(0, size);
-      const g: BanzaiGroup = { id: this.id(), members: members.map(t => t.id), timer: this.elapsed < PHASE_TIME.airAlarm ? 0.95 : 0.75, committed: false, resolved: false };
+    const ready = this.troopers.filter(t => t.alive && t.state === 'rallied' && t.chargeGroup === null).sort((a, b) => Number(b.officer) - Number(a.officer) || a.x - b.x);
+    const hasOfficer = ready.some(t => t.officer);
+    const effectiveSize = hasOfficer ? Math.max(2, this.banzaiSize() - 1) : this.banzaiSize();
+    if (ready.length >= effectiveSize && !this.banzai.some(g => !g.committed && !g.resolved)) {
+      const members = ready.slice(0, effectiveSize);
+      const baseWindup = this.elapsed < PHASE_TIME.banzai ? 1.0
+        : this.elapsed < PHASE_TIME.heavyDrop ? 0.95
+        : this.elapsed < PHASE_TIME.airAlarm ? 0.90
+        : this.elapsed < PHASE_TIME.holdLine ? 0.80 : 0.72;
+      const g: BanzaiGroup = { id: this.id(), members: members.map(t => t.id), timer: Math.max(0.45, baseWindup - (hasOfficer ? 0.15 : 0)), committed: false, resolved: false };
       this.banzai.push(g);
       for (const t of members) { t.chargeGroup = g.id; t.state = 'windup'; }
       this.events.push({ type: 'banzaiWarning', x: RALLY_X, y: GROUND_Y }); this.sayOnce('banzai', 'BANZAI CHARGE!', 'Mortar them before they reach the ridge.', 2);
@@ -550,7 +588,7 @@ export class Game {
         t.stateTimer -= dt;
         if (t.stateTimer <= 0) {
           const mx = bx + Math.cos(t.barrel) * UNITS.tankBarrelLen, my = by + Math.sin(t.barrel) * UNITS.tankBarrelLen;
-          this.spawnTankShell(mx, my); t.recoil = 1; t.state = 'recovery'; t.stateTimer = this.elapsed < PHASE_TIME.holdLine ? 1.8 : 1.5;
+          this.spawnTankShell(mx, my); t.recoil = 1; t.state = 'recovery'; t.stateTimer = this.elapsed < PHASE_TIME.holdLine ? 1.8 : 1.45;
           this.events.push({ type: 'tankFire', x: t.x, y: t.y }); this.flashAt(0.15);
           for (let i = 0; i < 6; i++) this.addParticle(mx, my, 'smoke', Math.cos(t.barrel) * 60 + this.fx.range(-20, 20), Math.sin(t.barrel) * 60 + this.fx.range(-20, 20), 0.8, 3, 12, 'rgba(70,60,55,0.5)');
         }
@@ -702,13 +740,16 @@ export class Game {
         p.angle = turnToward(p.angle, desired, deg(42) * dt);
         const sp = 285; p.vx = Math.cos(p.angle) * sp; p.vy = Math.sin(p.angle) * sp;
         if (this.fx.next() < 0.8) this.addParticle(p.x - Math.cos(p.angle) * 10, p.y - Math.sin(p.angle) * 10, 'smoke', this.fx.range(-8, 8), this.fx.range(-12, 4), 0.9, 2.5, 9, 'rgba(225,220,215,0.5)');
+      } else if (p.kind === 'rocket') {
+        p.angle = Math.atan2(p.vy, p.vx);
+        if (this.fx.next() < 0.75) this.addParticle(p.x - Math.cos(p.angle) * 8, p.y - Math.sin(p.angle) * 8, 'smoke', this.fx.range(-8, 8), this.fx.range(-10, 4), 0.65, 2.2, 7, 'rgba(255,155,85,0.5)');
       } else {
         p.vy += 70 * dt; p.angle = Math.atan2(p.vy, p.vx);
       }
       p.x += p.vx * dt; p.y += p.vy * dt;
       p.trail.push({ x: p.x, y: p.y }); if (p.trail.length > 8) p.trail.shift();
       if (this.status !== 'lost' && sweptHit(p.px, p.py, p.x, p.y, BUNKER.x, BUNKER.y, BUNKER.x, BUNKER.y, BUNKER_RADIUS - 8 + p.radius) !== null) {
-        p.alive = false; this.queueBunkerDamage(p.kind === 'missile' ? 'missile' : 'tank'); this.explode(p.x, p.y, 1.1, 'ground');
+        p.alive = false; this.queueBunkerDamage(p.kind === 'tankShell' ? 'tank' : 'missile'); this.explode(p.x, p.y, 1.1, 'ground');
       } else if (p.y >= groundAt(p.x)) {
         const gy = groundAt(p.x);
         p.alive = false; this.explode(p.x, gy, 0.6, 'ground'); this.events.push({ type: 'impact', x: p.x, y: gy, strength: 0.7 }); this.addDecal(p.x, gy, 10, 'scorch');
@@ -727,11 +768,19 @@ export class Game {
     const n = norm(BUNKER.x - x, BUNKER.y - y), a = Math.atan2(n.y, n.x) - 0.35;
     this.enemyProjectiles.push({ id: this.id(), kind: 'missile', x, y, px: x, py: y, vx: Math.cos(a) * 250, vy: Math.sin(a) * 250, alive: true, radius: 7, angle: a, trail: [] });
   }
+  private spawnGunshipRocket(x: number, y: number, offsetY: number) {
+    if (this.enemyProjectiles.filter(p => p.alive).length >= LIMITS.enemyProjectiles) return;
+    const n = norm(BUNKER.x - x, (BUNKER.y + offsetY) - y), a = Math.atan2(n.y, n.x);
+    this.enemyProjectiles.push({ id: this.id(), kind: 'rocket', x, y, px: x, py: y, vx: n.x * 310, vy: n.y * 310, alive: true, radius: 6, angle: a, trail: [] });
+  }
 
   // ---- damage ---------------------------------------------------------------
   private damageAircraft(a: Aircraft, dmg: number) {
     if (!a.alive || a.state === 'dying') return;
     a.hp -= dmg; a.hitFlash = 1; this.triggerHitMarker(COLORS.warning); this.events.push({ type: 'vehicleHit', x: a.x, y: a.y }); this.addBurst(a.x, a.y, 'spark', 8, 170, COLORS.fireCore);
+    if (a.hp > 0 && a.kind === 'helicopter' && a.variant === 'gunship' && a.state === 'dropTell') {
+      a.dropTell = Math.min(1.15, a.dropTell + 0.45);
+    }
     if (a.hp <= 0) {
       a.state = 'dying'; a.vy = a.kind === 'helicopter' ? -30 : 0; a.vx *= 0.8;
       const big = a.kind === 'transport' ? 1.8 : a.kind === 'jet' ? 1.4 : 1.1;
@@ -756,6 +805,14 @@ export class Game {
     if (!t.alive) return;
     t.alive = false; t.state = 'dead';
     if (how === 'crush') this.triggerHitMarker(COLORS.critical);
+    if (t.officer && this.status === 'active') {
+      for (const o of this.troopers) {
+        if (o !== t && o.alive && (o.state === 'rallied' || o.state === 'walking' || o.state === 'windup') && Math.abs(o.x - t.x) <= 90) {
+          o.state = 'stunned'; o.stateTimer = 0.85; o.vx = 0;
+        }
+      }
+      this.say('OFFICER DOWN', '', 1.1);
+    }
     this.events.push({ type: 'trooperDown', x: t.x, y: t.y });
     this.addBurst(t.x, t.y, 'debris', how === 'blast' ? 6 : 3, 110, COLORS.infantryDark);
     if (t.canopy > 0.3 && how === 'shot') this.addParticle(t.x, t.y - 24, 'rag', this.fx.range(-10, 10), -10, 1.6, 10, 0, COLORS.canopy);

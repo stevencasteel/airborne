@@ -175,9 +175,23 @@ function drawAircraft(ctx: CanvasRenderingContext2D, g: Game, a: number) {
 }
 function drawHeli(ctx: CanvasRenderingContext2D, h: Aircraft & { kind: 'helicopter' }, g: Game) {
   const s = assets.sprites.heli;
-  if (s) drawSprite(ctx, s, h.hitFlash);
-  else { ctx.fillStyle = '#C79A62'; ctx.beginPath(); ctx.ellipse(-8, 0, 26, 13, 0, 0, TAU); ctx.fill(); ctx.fillRect(10, -5, 32, 6); }
+  const gunship = h.variant === 'gunship';
+  if (s) {
+    if (gunship) drawSpriteAt(ctx, s, 0, 0, h.hitFlash, false, 'brightness(0.76) contrast(1.22)');
+    else drawSprite(ctx, s, h.hitFlash);
+  } else {
+    ctx.fillStyle = gunship ? '#5D544E' : '#C79A62'; ctx.beginPath(); ctx.ellipse(-8, 0, 26, 13, 0, 0, TAU); ctx.fill(); ctx.fillRect(10, -5, 32, 6);
+  }
   const w = s?.w ?? 84, hh = s?.h ?? 36;
+  if (gunship) {
+    // underslung twin rocket pods + red warhead tips
+    ctx.fillStyle = '#2B282B';
+    ctx.beginPath(); ctx.roundRect(-w * 0.22, hh * 0.16, 18, 7, 2); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(-w * 0.08, hh * 0.22, 16, 6, 2); ctx.fill();
+    ctx.fillStyle = COLORS.hostile;
+    ctx.fillRect(-w * 0.24, hh * 0.175, 3, 2); ctx.fillRect(-w * 0.24, hh * 0.215, 3, 2);
+    ctx.fillRect(-w * 0.10, hh * 0.235, 3, 2.5);
+  }
   // main rotor: blurred disc + two flickering blades
   const mx = -w * 0.08, my = -hh * 0.5 - 1, R = w * 0.56, spin = clock * 38 + h.id;
   ctx.fillStyle = 'rgba(40,40,40,0.16)'; ctx.beginPath(); ctx.ellipse(mx, my, R, 2.6, 0, 0, TAU); ctx.fill();
@@ -190,7 +204,17 @@ function drawHeli(ctx: CanvasRenderingContext2D, h: Aircraft & { kind: 'helicopt
   ctx.beginPath(); ctx.moveTo(tx + Math.cos(ts) * 8, ty + Math.sin(ts) * 8); ctx.lineTo(tx - Math.cos(ts) * 8, ty - Math.sin(ts) * 8); ctx.stroke();
   if (h.state === 'dropTell') {
     const k = 0.5 + 0.5 * Math.sin(clock * 30);
-    ctx.fillStyle = `rgba(255,197,80,${0.5 + k * 0.5})`; ctx.beginPath(); ctx.moveTo(-6, hh * 0.45); ctx.lineTo(6, hh * 0.45); ctx.lineTo(0, hh * 0.45 + 8); ctx.closePath(); ctx.fill();
+    if (gunship) {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = `rgba(255,61,110,${0.55 + k * 0.45})`;
+      ctx.beginPath(); ctx.arc(-w * 0.32, hh * 0.14, 4.5 + k * 2.2, 0, TAU); ctx.fill();
+      ctx.restore();
+    } else {
+      ctx.fillStyle = `rgba(255,197,80,${0.5 + k * 0.5})`; ctx.beginPath(); ctx.moveTo(-6, hh * 0.45); ctx.lineTo(6, hh * 0.45); ctx.lineTo(0, hh * 0.45 + 8); ctx.closePath(); ctx.fill();
+    }
+  }
+  if (gunship && h.hp < h.maxHp && h.state !== 'dying') {
+    for (let i = 0; i < h.maxHp; i++) { ctx.fillStyle = i < h.hp ? COLORS.warning : 'rgba(0,0,0,0.35)'; ctx.fillRect(-8 + i * 9, -hh * 0.65, 7, 3); }
   }
   if (h.commando && !h.commandoDone && h.state !== 'dying' && g.status === 'active') {
     const pulse = 0.5 + 0.5 * Math.sin(clock * 18);
@@ -292,16 +316,16 @@ function drawTank(ctx: CanvasRenderingContext2D, t: Tank, p: { x: number; y: num
   ctx.restore();
 }
 
-function drawCanopy(ctx: CanvasRenderingContext2D, x: number, y: number, open: number, wide: number, lines: number, swing: number, big = false) {
+function drawCanopy(ctx: CanvasRenderingContext2D, x: number, y: number, open: number, wide: number, lines: number, swing: number, big = false, officer = false) {
   const r = wide * (0.25 + 0.75 * open), hh = r * 0.62 * (0.6 + 0.4 * open);
   ctx.save(); ctx.translate(x, y); ctx.rotate(swing);
   ctx.strokeStyle = 'rgba(60,50,40,0.6)'; ctx.lineWidth = 0.8;
   ctx.beginPath(); ctx.moveTo(-r * 0.92, -lines); ctx.lineTo(0, 0); ctx.lineTo(r * 0.92, -lines); ctx.moveTo(-r * 0.4, -lines - hh * 0.2); ctx.lineTo(0, 0); ctx.lineTo(r * 0.4, -lines - hh * 0.2); ctx.stroke();
   ctx.translate(0, -lines);
-  ctx.fillStyle = COLORS.canopy; ctx.beginPath(); ctx.moveTo(-r, 0); ctx.bezierCurveTo(-r, -hh * 1.3, r, -hh * 1.3, r, 0);
+  ctx.fillStyle = officer ? '#B83232' : COLORS.canopy; ctx.beginPath(); ctx.moveTo(-r, 0); ctx.bezierCurveTo(-r, -hh * 1.3, r, -hh * 1.3, r, 0);
   for (let i = 3; i >= -3; i--) ctx.quadraticCurveTo(i * r / 3.5 + r / 7, -hh * 0.18, i * r / 3.5 - r / 7 + (i === -3 ? -r / 7 : 0), 0);
   ctx.closePath(); ctx.fill();
-  ctx.fillStyle = big ? '#8C6F4A' : COLORS.canopyStripe; ctx.beginPath(); ctx.moveTo(-r * 0.25, 0); ctx.bezierCurveTo(-r * 0.25, -hh * 1.1, r * 0.25, -hh * 1.1, r * 0.25, 0); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = officer ? '#FFD24D' : big ? '#8C6F4A' : COLORS.canopyStripe; ctx.beginPath(); ctx.moveTo(-r * 0.25, 0); ctx.bezierCurveTo(-r * 0.25, -hh * 1.1, r * 0.25, -hh * 1.1, r * 0.25, 0); ctx.closePath(); ctx.fill();
   ctx.strokeStyle = 'rgba(70,50,40,0.55)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(-r, 0); ctx.bezierCurveTo(-r, -hh * 1.3, r, -hh * 1.3, r, 0); ctx.stroke();
   ctx.restore();
 }
@@ -312,7 +336,7 @@ function drawTroopers(ctx: CanvasRenderingContext2D, g: Game, a: number) {
 function drawTrooper(ctx: CanvasRenderingContext2D, t: Trooper, p: { x: number; y: number }, g: Game) {
   const air = t.state === 'parachute' || t.state === 'falling' || t.state === 'hardFall';
   const y = p.y + (air ? 0 : t.depth * 0.4);
-  if (t.state === 'parachute' && t.canopy > 0) drawCanopy(ctx, p.x, y - 8, t.canopy, 17, 18, t.swing);
+  if (t.state === 'parachute' && t.canopy > 0) drawCanopy(ctx, p.x, y - 8, t.canopy, 17, 18, t.swing, false, t.officer);
   ctx.save(); ctx.translate(p.x, y); ctx.scale(1.3, 1.3);
   if (t.state === 'parachute') ctx.rotate(t.swing * 0.6);
   if (t.state === 'hardFall' || t.state === 'falling') ctx.rotate(Math.sin(t.phase * 14) * 0.5);
@@ -328,7 +352,7 @@ function drawTrooper(ctx: CanvasRenderingContext2D, t: Trooper, p: { x: number; 
   const flail = t.state === 'hardFall' ? Math.sin(t.phase * 30) * 0.9 : 0;
   ctx.beginPath(); ctx.moveTo(0, 2); ctx.lineTo(-stride * 3.5 + flail * 3, 9); ctx.moveTo(0, 2); ctx.lineTo(stride * 3.5 - flail * 3, 9); ctx.stroke();
   // torso
-  ctx.strokeStyle = COLORS.infantry; ctx.lineWidth = 4.2; ctx.beginPath(); ctx.moveTo(0, 2); ctx.lineTo(0, -5); ctx.stroke();
+  ctx.strokeStyle = t.officer ? '#46542B' : COLORS.infantry; ctx.lineWidth = 4.2; ctx.beginPath(); ctx.moveTo(0, 2); ctx.lineTo(0, -5); ctx.stroke();
   // arms + rifle
   ctx.strokeStyle = COLORS.infantryDark; ctx.lineWidth = 2;
   if (air && t.state !== 'hardFall') { ctx.beginPath(); ctx.moveTo(0, -4); ctx.lineTo(-4, -10); ctx.moveTo(0, -4); ctx.lineTo(4, -10); ctx.stroke(); }
@@ -344,10 +368,23 @@ function drawTrooper(ctx: CanvasRenderingContext2D, t: Trooper, p: { x: number; 
       if (t.state === 'windup' || t.state === 'charging' || t.state === 'climbing') { ctx.fillStyle = '#E8E8E0'; ctx.beginPath(); ctx.arc(-10.5, -4.5 + raise * 1.6, 1, 0, TAU); ctx.fill(); }
     }
   }
-  // helmet
-  ctx.fillStyle = '#4A5A2C'; ctx.beginPath(); ctx.arc(0, -8, 3.4, Math.PI, 0); ctx.fill();
+  // helmet / officer peaked cap
+  if (t.officer) {
+    ctx.fillStyle = '#2F3A1E'; ctx.beginPath(); ctx.arc(0, -8.5, 3.5, Math.PI, 0); ctx.fill();
+    ctx.fillStyle = '#FFD24D'; ctx.fillRect(-3.5, -8.8, 7, 1.2);
+    ctx.fillStyle = '#1C2214'; ctx.fillRect(-4.8, -8, 3.2, 1.1);
+  } else {
+    ctx.fillStyle = '#4A5A2C'; ctx.beginPath(); ctx.arc(0, -8, 3.4, Math.PI, 0); ctx.fill();
+  }
   ctx.fillStyle = '#D9A47C'; ctx.beginPath(); ctx.arc(-0.5, -7, 2.2, 0, Math.PI); ctx.fill();
   ctx.restore();
+  if (t.officer && !air && !stunned) {
+    // bright gold officer chevron above head
+    const cy = y - 19 + Math.sin(clock * 8 + t.id) * 1.2;
+    ctx.strokeStyle = '#FFD24D'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(p.x - 4, cy + 2); ctx.lineTo(p.x, cy - 2); ctx.lineTo(p.x + 4, cy + 2); ctx.stroke();
+    ctx.lineCap = 'butt';
+  }
   if (stunned) { ctx.fillStyle = COLORS.warning; for (let i = 0; i < 3; i++) { const ang = clock * 6 + i * TAU / 3; ctx.beginPath(); ctx.arc(p.x + Math.cos(ang) * 6, y - 8 + Math.sin(ang) * 2, 1.2, 0, TAU); ctx.fill(); } }
   if (t.commando && (t.state === 'parachute' || t.state === 'ledge') && g.status === 'active') {
     ctx.strokeStyle = COLORS.critical; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.6 + 0.4 * Math.sin(clock * 20);
@@ -393,6 +430,15 @@ function drawProjectiles(ctx: CanvasRenderingContext2D, g: Game, a: number) {
       ctx.fillStyle = '#C24330'; ctx.beginPath(); ctx.moveTo(-9, -2.4); ctx.lineTo(-12, -6); ctx.lineTo(-5, -2.4); ctx.moveTo(-9, 2.4); ctx.lineTo(-12, 6); ctx.lineTo(-5, 2.4); ctx.fill();
       ctx.restore();
       ctx.strokeStyle = `rgba(255,61,110,${0.4 + 0.4 * Math.sin(clock * 30)})`; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(p.x, p.y, 13, 0, TAU); ctx.stroke();
+    } else if (pr.kind === 'rocket') {
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 1; i < pr.trail.length; i++) { const p0 = pr.trail[i - 1]!, p1 = pr.trail[i]!, k = i / pr.trail.length; ctx.strokeStyle = `rgba(255,155,75,${k * 0.65})`; ctx.lineWidth = 1 + k * 2.5; ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke(); }
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(pr.angle);
+      ctx.fillStyle = '#3A3230'; ctx.beginPath(); ctx.roundRect(-7, -2, 12, 4, 1.5); ctx.fill();
+      ctx.fillStyle = COLORS.hostile; ctx.beginPath(); ctx.moveTo(5, -2); ctx.lineTo(9, 0); ctx.lineTo(5, 2); ctx.closePath(); ctx.fill();
+      ctx.restore();
+      ctx.strokeStyle = `rgba(255,110,70,${0.35 + 0.35 * Math.sin(clock * 26)})`; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(p.x, p.y, 10, 0, TAU); ctx.stroke();
     } else {
       ctx.globalCompositeOperation = 'lighter';
       for (let i = 1; i < pr.trail.length; i++) { const p0 = pr.trail[i - 1]!, p1 = pr.trail[i]!, k = i / pr.trail.length; ctx.strokeStyle = `rgba(255,120,60,${k * 0.6})`; ctx.lineWidth = 1 + k * 3; ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke(); }
