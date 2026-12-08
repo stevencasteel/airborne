@@ -22,7 +22,7 @@ export const UNITS = {
   tankH: 13,            // tank (x,y) is hull centre; treads touch y+13
   lethalFall: 80,       // a cut canopy above this height is a fatal fall
   tankCrashFall: 100,
-  tankAimTime: 0.85,
+  tankAimTime: 1.15,
   tankBarrelOffset: { x: -11.5, y: -9.8 },
   tankBarrelLen: 30,
   commandoDropOffset: 115, // drops on right slope of knoll (x ~255), cleanly inside AA arc

@@ -271,6 +271,14 @@ function drawTank(ctx: CanvasRenderingContext2D, t: Tank, p: { x: number; y: num
   else { ctx.fillStyle = '#B48A5A'; ctx.fillRect(-28, -6, 56, 14); ctx.fillRect(-14, -16, 26, 11); }
   if (t.state === 'aiming') {
     const k = 1 - clamp(t.stateTimer / UNITS.tankAimTime, 0, 1), tip = { x: bx + Math.cos(t.barrel) * len, y: by + Math.sin(t.barrel) * len };
+    if (t.stateTimer <= 0.55) {
+      const pulse = 0.5 + 0.5 * Math.sin(clock * 28);
+      ctx.save();
+      ctx.strokeStyle = `rgba(255,75,55,${(0.22 + 0.25 * k) * (0.7 + 0.3 * pulse)})`;
+      ctx.lineWidth = 1.2; ctx.setLineDash([6, 6]);
+      ctx.beginPath(); ctx.moveTo(tip.x, tip.y); ctx.lineTo(BUNKER.x - (p.x + t.recoil * 2.5), BUNKER.y - p.y); ctx.stroke();
+      ctx.restore();
+    }
     ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = `rgba(255,${200 - k * 120},80,${0.35 + k * 0.6})`;
     ctx.beginPath(); ctx.arc(tip.x, tip.y, 3 + k * 5 + Math.sin(clock * 40) * 1.5, 0, TAU); ctx.fill(); ctx.globalCompositeOperation = 'source-over';
   }

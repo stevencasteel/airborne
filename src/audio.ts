@@ -199,7 +199,10 @@ export class AudioManager {
       case 'vehicleHit': this.burst(x, 'bandpass', 1800, 700, 2, 0.2, 0.1); this.tone(x, 'square', 180, 120, 0.06, 0.08); break;
       case 'vehicleDestroyed': this.explosion(x, s); break;
       case 'impact': this.explosion(x, s * 0.7); break;
-      case 'tankLock': this.tone(x, 'triangle', 880, 880, 0.05, 0.07); this.tone(x, 'triangle', 880, 880, 0.05, 0.07, 0.12); break;
+      case 'tankLock':
+        this.tone(x, 'triangle', 760, 920, 0.06, 0.09);
+        this.tone(x, 'triangle', 920, 1140, 0.07, 0.1, 0.18);
+        break;
       case 'tankFire': this.tone(x, 'sine', 130, 40, 0.5, 0.25); this.burst(x, 'lowpass', 1800, 150, 0.8, 0.35, 0.22); break;
       case 'transportDrop': this.tone(x, 'sine', 110, 80, 0.12, 0.3); this.burst(x, 'bandpass', 500, 300, 2, 0.06, 0.4); break;
       case 'jetWarning':

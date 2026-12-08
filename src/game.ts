@@ -664,9 +664,13 @@ export class Game {
     }
     for (const t of this.tanks) {
       if (!t.alive || t.state === 'descending' || t.state === 'hardFall') continue;
-      if (dist2(x, y, t.x, t.y) <= WEAPONS.mortar.tankRadius ** 2) {
+      const d2 = dist2(x, y, t.x, t.y);
+      if (d2 <= WEAPONS.mortar.tankRadius ** 2) {
         this.damageTank(t, 1);
-        if (t.alive && t.state === 'aiming') { t.state = 'recovery'; t.stateTimer = 1.0; } // a hit spoils its aim
+        if (t.alive && t.state === 'aiming') { t.state = 'recovery'; t.stateTimer = 1.2; }
+      } else if (d2 <= WEAPONS.mortar.stunOuter ** 2 && t.state === 'aiming') {
+        t.state = 'recovery'; t.stateTimer = 1.2; t.hitFlash = 0.5;
+        this.sayOnce('aimSpoiled', 'AIM SPOILED', '', 1.2);
       }
     }
     for (const p of this.enemyProjectiles) if (p.alive && dist2(x, y, p.x, p.y) <= 46 ** 2) {
