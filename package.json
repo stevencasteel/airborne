@@ -7,7 +7,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "build": "tsc -p tsconfig.json && node scripts/build.mjs",
     "preview": "python3 -m http.server 4173 -d dist",
-    "dev": "npm run build && python3 -m http.server 4173 -d dist"
+    "dev": "npm run build && python3 -m http.server 4173 -d dist",
+    "deploy:itch": "rm -rf dist && npm run build && butler push dist stevencasteel/airborne:html5 --userversion $npm_package_version"
   },
   "devDependencies": {
     "typescript": "^5.8.3"
