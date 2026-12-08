@@ -7,7 +7,7 @@ import type { GameEvent } from './types.js';
 // and continuous engine loops pan to the average position of their units.
 
 type LoopName = 'heli' | 'transport' | 'jet' | 'tank' | 'wind';
-interface Loop { gain: GainNode; pan: StereoPannerNode; filter?: BiquadFilterNode; }
+interface Loop { gain: GainNode; pan: StereoPannerNode; }
 
 const panFor = (x: number | undefined) => x === undefined ? 0 : Math.max(-0.9, Math.min(0.9, (x / W) * 2 - 1));
 
@@ -65,11 +65,11 @@ export class AudioManager {
 
   private makeLoops() {
     const ctx = this.ctx!, out = this.master!;
-    const mk = (name: LoopName, build: (g: GainNode) => BiquadFilterNode | undefined) => {
+    const mk = (name: LoopName, build: (g: GainNode) => void) => {
       const gain = ctx.createGain(), pan = ctx.createStereoPanner();
       gain.gain.value = 0; gain.connect(pan); pan.connect(out);
-      const filter = build(gain);
-      this.loops.set(name, filter ? { gain, pan, filter } : { gain, pan });
+      build(gain);
+      this.loops.set(name, { gain, pan });
     };
     // Helicopter: band-passed noise chopped by a 13 Hz LFO -> whop-whop-whop.
     mk('heli', g => {
@@ -80,47 +80,51 @@ export class AudioManager {
       const thump = ctx.createOscillator(); thump.type = 'sine'; thump.frequency.value = 52; const tg = ctx.createGain(); tg.gain.value = 0.35;
       thump.connect(tg); tg.connect(chop);
       n.connect(f); f.connect(chop); chop.connect(g); n.start(); lfo.start(); thump.start();
-      return f;
     });
     // Transport: twin droning props, slightly detuned.
     mk('transport', g => {
       const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 420;
       for (const hz of [74, 77.5]) { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz; o.connect(f); o.start(); }
-      f.connect(g); return f;
+      f.connect(g);
     });
     // Jet: roaring high-passed noise.
     mk('jet', g => {
       const n = this.noiseSource(), f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1500; f.Q.value = 0.6;
-      n.connect(f); f.connect(g); n.start(); return f;
+      n.connect(f); f.connect(g); n.start();
     });
     // Tank: low rumble + clanky tread tick.
     mk('tank', g => {
       const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 160;
       const o = ctx.createOscillator(); o.type = 'square'; o.frequency.value = 34; o.connect(f);
       const n = this.noiseSource(); const nf = ctx.createBiquadFilter(); nf.type = 'lowpass'; nf.frequency.value = 220; n.connect(nf); nf.connect(f);
-      o.start(); n.start(); f.connect(g); return f;
+      o.start(); n.start(); f.connect(g);
     });
     // Desert wind bed so silence never feels dead.
     mk('wind', g => {
       const n = this.noiseSource(), f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 500; f.Q.value = 0.4;
       const lfo = ctx.createOscillator(); lfo.frequency.value = 0.07; const d = ctx.createGain(); d.gain.value = 260; lfo.connect(d); d.connect(f.frequency);
-      n.connect(f); f.connect(g); n.start(); lfo.start(); return f;
+      n.connect(f); f.connect(g); n.start(); lfo.start();
     });
   }
 
   updateContinuous(g: Game) {
     if (!this.ctx) return;
-    const avg = (xs: number[]) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : undefined;
-    const helis = g.aircraft.filter(a => a.alive && a.kind === 'helicopter' && a.state !== 'dying').map(a => a.x);
-    const trans = g.aircraft.filter(a => a.alive && a.kind === 'transport' && a.state !== 'dying').map(a => a.x);
-    const jets = g.aircraft.filter(a => a.alive && a.kind === 'jet' && a.state === 'flying').map(a => a.x);
-    const tanks = g.tanks.filter(t => t.alive && t.state === 'driving' && Math.abs(t.vx) > 1).map(t => t.x);
+    let hc = 0, hx = 0, tc = 0, tx = 0, jc = 0, jx = 0, kc = 0, kx = 0;
+    for (const a of g.aircraft) {
+      if (!a.alive) continue;
+      if (a.kind === 'helicopter' && a.state !== 'dying') { hc++; hx += a.x; }
+      else if (a.kind === 'transport' && a.state !== 'dying') { tc++; tx += a.x; }
+      else if (a.kind === 'jet' && a.state === 'flying') { jc++; jx += a.x; }
+    }
+    for (const t of g.tanks) {
+      if (t.alive && t.state === 'driving' && Math.abs(t.vx) > 1) { kc++; kx += t.x; }
+    }
     const lvl = (n: number, base: number) => n === 0 ? 0 : base * Math.min(1.6, 0.8 + n * 0.25);
-    this.setLoop('heli', avg(helis), lvl(helis.length, 0.16));
-    this.setLoop('transport', avg(trans), lvl(trans.length, 0.07));
-    this.setLoop('jet', avg(jets), lvl(jets.length, 0.22));
-    this.setLoop('tank', avg(tanks), lvl(tanks.length, 0.12));
-    this.setLoop('wind', 0, g.status === 'relief' ? 0.02 : 0.05);
+    this.setLoop('heli', hc ? hx / hc : undefined, lvl(hc, 0.16));
+    this.setLoop('transport', tc ? tx / tc : undefined, lvl(tc, 0.07));
+    this.setLoop('jet', jc ? jx / jc : undefined, lvl(jc, 0.22));
+    this.setLoop('tank', kc ? kx / kc : undefined, lvl(kc, 0.12));
+    this.setLoop('wind', W / 2, g.status === 'relief' ? 0.02 : 0.05);
   }
   private setLoop(name: LoopName, x: number | undefined, gain: number) {
     const l = this.loops.get(name); if (!l || !this.ctx) return;
@@ -142,13 +146,15 @@ export class AudioManager {
   }
   private tone(x: number | undefined, type: OscillatorType, f0: number, f1: number, peak: number, dur: number, delay = 0) {
     const ctx = this.ctx!, t = ctx.currentTime + delay, o = ctx.createOscillator(), g = ctx.createGain(), p = this.out(x);
+    g.gain.value = 0.0001;
     o.type = type; o.frequency.setValueAtTime(f0, t); if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + dur);
     o.connect(g); g.connect(p); this.env(g, t, peak, 0.005, dur);
     o.start(t); o.stop(t + dur + 0.05); this.track(o, [g, p]);
   }
   private burst(x: number | undefined, type: BiquadFilterType, f0: number, f1: number, q: number, peak: number, dur: number, delay = 0) {
     const ctx = this.ctx!, t = ctx.currentTime + delay, n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), p = this.out(x);
-    n.buffer = this.noise; n.loopStart = 0; f.type = type; f.Q.value = q;
+    g.gain.value = 0.0001;
+    n.buffer = this.noise; n.loop = true; n.loopStart = 0; f.type = type; f.Q.value = q;
     f.frequency.setValueAtTime(f0, t); if (f1 !== f0) f.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
     n.connect(f); f.connect(g); g.connect(p); this.env(g, t, peak, 0.003, dur);
     n.start(t, Math.random()); n.stop(t + dur + 0.05); this.track(n, [f, g, p]);
@@ -157,10 +163,10 @@ export class AudioManager {
     this.voices++;
     src.onended = () => { try { src.disconnect(); for (const n of nodes) n.disconnect(); } catch { /* ignore */ } this.voices = Math.max(0, this.voices - 1); };
   }
-  private explosion(x: number | undefined, size: number) {
-    this.burst(x, 'lowpass', 2400 * Math.min(1.4, size), 90, 0.7, 0.55 * Math.min(1.3, 0.6 + size * 0.3), 0.35 + size * 0.28);
-    this.tone(x, 'sine', 120, 30, 0.6 * Math.min(1.2, 0.5 + size * 0.35), 0.3 + size * 0.2);
-    if (size > 1.2) this.burst(x, 'bandpass', 600, 180, 1.4, 0.2, 0.9, 0.06);
+  private explosion(x: number | undefined, size: number, delay = 0) {
+    this.burst(x, 'lowpass', 2400 * Math.min(1.4, size), 90, 0.7, 0.55 * Math.min(1.3, 0.6 + size * 0.3), 0.35 + size * 0.28, delay);
+    this.tone(x, 'sine', 120, 30, 0.6 * Math.min(1.2, 0.5 + size * 0.35), 0.3 + size * 0.2, delay);
+    if (size > 1.2) this.burst(x, 'bandpass', 600, 180, 1.4, 0.2, 0.9, delay + 0.06);
   }
 
   private play(e: GameEvent) {
@@ -198,7 +204,7 @@ export class AudioManager {
       case 'missileRelease': this.burst(x, 'bandpass', 900, 3000, 1.2, 0.2, 0.5); break;
       case 'banzaiWarning': for (let i = 0; i < 2; i++) this.tone(x, 'square', 392, 392, 0.07, 0.1, i * 0.16); break;
       case 'bunkerHit': this.explosion(x, 2); this.tone(x, 'sawtooth', 90, 40, 0.18, 0.5); break;
-      case 'bunkerDestroyed': this.explosion(x, 3); this.explosion(x, 2.5); break;
+      case 'bunkerDestroyed': this.explosion(x, 3); this.explosion(x, 2.5, 0.14); break;
       case 'commandoWarning': for (let i = 0; i < 4; i++) this.tone(x, 'square', 587, 587, 0.06, 0.06, i * 0.1); break;
       case 'relief': {
         // Triumphant brass-ish arpeggio: C - E - G - C, with a low pedal.

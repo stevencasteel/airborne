@@ -12,13 +12,13 @@ export interface GameEvent { type: GameEventType; x?: number; y?: number; streng
 
 export interface Particle extends Kinematic {
   life: number; maxLife: number; size: number; grow: number; color: string; gravity: number; drag: number;
-  kind: 'spark' | 'smoke' | 'fire' | 'debris' | 'dust' | 'brass' | 'flash' | 'rag';
+  kind: 'spark' | 'smoke' | 'fire' | 'debris' | 'dust' | 'brass' | 'rag';
   spin: number; angle: number; additive: boolean;
 }
 export interface Decal { x: number; y: number; r: number; life: number; kind: 'crater' | 'scorch' | 'wreck'; seed: number; }
-export interface SpawnEventState { time: number; due: number; kind: 'helicopter' | 'transport' | 'jet'; drops: number; phaseEnd: number; commando: boolean; lane: number | undefined; done: boolean; }
+export interface SpawnEventState { time: number; due: number; kind: 'helicopter' | 'transport' | 'jet'; drops: number; phaseEnd: number; commando: boolean; lane: 0 | 1 | 2 | undefined; done: boolean; }
 
-interface AirBase extends Kinematic { hp: number; maxHp: number; deathTimer: number; spin: number; tilt: number; hitFlash: number; smokeTimer: number; }
+interface AirBase extends Kinematic { hp: number; maxHp: number; spin: number; tilt: number; hitFlash: number; smokeTimer: number; }
 export interface Helicopter extends AirBase { kind: 'helicopter'; speed: number; lane: number; dropXs: number[]; dropsDone: number; dropTell: number; commando: boolean; commandoDone: boolean; state: 'flying' | 'dropTell' | 'dying'; }
 export interface Transport extends AirBase { kind: 'transport'; speed: number; releaseX: number; tell: number; cargoReleased: boolean; state: 'flying' | 'dropTell' | 'dying'; }
 export interface Jet extends AirBase { kind: 'jet'; altitude: number; state: 'warning' | 'flying' | 'dying'; warning: number; lock: number; lockStarted: boolean; fired: boolean; }
@@ -26,19 +26,20 @@ export type Aircraft = Helicopter | Transport | Jet;
 
 export type TrooperState = 'falling' | 'parachute' | 'hardFall' | 'stunned' | 'walking' | 'rallied' | 'windup' | 'charging' | 'climbing' | 'ledge' | 'dead';
 export interface Trooper extends Kinematic {
-  kind: 'trooper'; state: TrooperState; stateTimer: number; canopy: number; canopyCut: boolean; fallStartY: number; drift: number;
+  kind: 'trooper'; state: TrooperState; stateTimer: number; canopy: number; fallStartY: number; drift: number;
   chargeGroup: number | null; slot: number; depth: number; phase: number; swing: number; commando: boolean;
 }
 export interface Tank extends Kinematic {
-  kind: 'tank'; state: 'descending' | 'hardFall' | 'driving' | 'aiming' | 'recovery' | 'dead'; canopy: boolean; canopyCut: boolean; fallStartY: number;
-  hp: number; stateTimer: number; slotX: number; shotCooldown: number; recoil: number; hitFlash: number; barrel: number; smokeTimer: number; tread: number;
+  kind: 'tank'; state: 'descending' | 'hardFall' | 'driving' | 'aiming' | 'recovery' | 'dead'; canopy: boolean; fallStartY: number;
+  hp: number; stateTimer: number; slotX: number; shotCooldown: number; recoil: number; hitFlash: number; barrel: number; smokeTimer: number;
 }
 export interface AAShell extends Kinematic { kind: 'aa'; life: number; angle: number; initialDx: number; initialDy: number; radius: number; trail: Vec[]; }
-export interface MortarShell extends Kinematic { kind: 'mortar'; targetX: number; radius: number; whistled: boolean; trail: Vec[]; }
+export interface MortarShell extends Kinematic { kind: 'mortar'; radius: number; whistled: boolean; trail: Vec[]; }
 export interface TankShell extends Kinematic { kind: 'tankShell'; radius: number; angle: number; trail: Vec[]; }
 export interface Missile extends Kinematic { kind: 'missile'; radius: number; angle: number; trail: Vec[]; }
 export type EnemyProjectile = TankShell | Missile;
 export interface BanzaiGroup { id: number; members: number[]; timer: number; committed: boolean; resolved: boolean; }
 export interface Explosion { x: number; y: number; life: number; maxLife: number; radius: number; kind: 'ground' | 'air' | 'big' | 'flak'; }
-export interface FriendlyJet extends Kinematic { targets: number[]; fired: number; bombs: { x: number; y: number; vx: number; vy: number; alive: boolean }[]; }
+export interface FriendlyJet extends Kinematic { fired: number; }
+export interface ReliefRocket extends Kinematic { target: number; trail: Vec[]; }
 export type Status = 'active' | 'relief' | 'lost';

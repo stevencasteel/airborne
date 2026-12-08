@@ -2,18 +2,34 @@
 // against the painted battlefield plate in assets/plate_day.jpg.
 export const W = 960;
 export const H = 600;
-export const HUD_H = 56;
 export const FIXED_DT = 1 / 60;
 export const MISSION_SECONDS = 360;
 export const GAMEPLAY_SEED = 1984;
-export const TUNING_VERSION = 2;
 
 // Desert floor: where infantry feet and tank treads sit.
 export const GROUND_Y = 478;
 // Gun emplacement on the low knoll at the left edge (like the 1984 original).
 export const BUNKER = { x: 140, y: 384 } as const;           // centre of the sandbag ring (hitbox)
-export const PIVOT = { x: 152, y: 364 } as const;            // AA gun / mortar pivot, shared by sim + render
+export const PIVOT = { x: 152, y: 364 } as const;            // AA gun pivot, shared by sim + render
+export const MORTAR_ORIGIN = { x: PIVOT.x - 26, y: PIVOT.y + 6 } as const; // mortar tube pivot, shared by sim + render
+export const SANDBAG_OVERLAY = { x: 62, y: 376, w: 160, h: 30 } as const;
 export const BUNKER_RADIUS = 46;
+
+export const PHASE_TIME = { banzai: 72, heavyDrop: 145, airAlarm: 226, holdLine: 304 } as const;
+
+export const UNITS = {
+  trooperH: 9,          // trooper (x,y) is the body centre; feet are y+9
+  tankH: 13,            // tank (x,y) is hull centre; treads touch y+13
+  lethalFall: 80,       // a cut canopy above this height is a fatal fall
+  tankCrashFall: 100,
+  tankAimTime: 0.85,
+  tankBarrelOffset: { x: -11.5, y: -9.8 },
+  tankBarrelLen: 30,
+  commandoDropOffset: 115, // drops on right slope of knoll (x ~255), cleanly inside AA arc
+  banzaiSizeEarly: 3,
+  banzaiSizeLate: 4
+} as const;
+
 // Knoll profile, left -> right, used for mortar impacts and the banzai climb.
 export const KNOLL: ReadonlyArray<{ x: number; y: number }> = [
   { x: 0, y: 378 }, { x: 70, y: 376 }, { x: 214, y: 392 }, { x: 250, y: 412 },
@@ -34,11 +50,11 @@ export function groundAt(x: number) {
 }
 
 export const COLORS = {
-  friendly: '#7FE3F0', friendlyDeep: '#2B7F95', friendlyHot: '#E9FDFF', mortar: '#B9AEFF',
+  friendly: '#7FE3F0', mortar: '#B9AEFF',
   hostile: '#FF5A3C', warning: '#FFC550', critical: '#FF3D6E', heatWarm: '#FF9B45', heatHot: '#FF4F38',
-  relief: '#7DF0C8', text: '#FFF7EA', textMuted: '#E7D3BE', ink: '#1C1512', hudBg: 'rgba(28,18,14,0.55)',
-  smoke: '#3A302C', fire: '#FFB347', fireCore: '#FFF3C4', dust: '#D8B07A', blood: '#7A2A22', canopy: '#EDE6D6', canopyStripe: '#C9533B',
-  infantry: '#5B6B3A', infantryDark: '#2F3A1E', tracer: '#F6FFB0'
+  relief: '#7DF0C8', text: '#FFF7EA', textMuted: '#E7D3BE', hudBg: 'rgba(28,18,14,0.55)',
+  fire: '#FFB347', fireCore: '#FFF3C4', canopy: '#EDE6D6', canopyStripe: '#C9533B',
+  infantry: '#5B6B3A', infantryDark: '#2F3A1E'
 } as const;
 
 export const LIMITS = {
@@ -49,7 +65,7 @@ export const WEAPONS = {
   aa: {
     speed: 640, radius: 4, life: 1.7, interval: 0.13, muzzle: 30, steerDegPerSec: 100,
     heatPerShot: 0.085, coolIdle: 0.26, coolHeld: 0.1, warn: 0.72, lockMin: 0.7, resumeHeat: 0.36, turretDegPerSec: 620,
-    minDeg: -14, maxDeg: 88
+    minDeg: -14, maxDeg: 102
   },
   mortar: {
     gravity: 760, radius: 5, interval: 0.5, heatPerShot: 0.26, cool: 0.18, warn: 0.65, lockMin: 0.85, resumeHeat: 0.3,

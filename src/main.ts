@@ -2,7 +2,7 @@ import { FIXED_DT, H, W } from './config.js';
 import { AudioManager } from './audio.js';
 import { loadAssets } from './assets.js';
 import { Game } from './game.js';
-import { render } from './render.js';
+import { render, resetRenderCaches } from './render.js';
 import type { InputState } from './types.js';
 
 const canvasEl = document.querySelector<HTMLCanvasElement>('#game');
@@ -21,6 +21,7 @@ function resize() {
 }
 function updatePointer(ev: PointerEvent) {
   const r = canvas.getBoundingClientRect();
+  if (!r.width || !r.height) return;
   input.mouse.x = Math.max(0, Math.min(W, (ev.clientX - r.left) * W / r.width));
   input.mouse.y = Math.max(0, Math.min(H, (ev.clientY - r.top) * H / r.height));
 }
@@ -29,22 +30,22 @@ canvas.addEventListener('pointermove', updatePointer);
 canvas.addEventListener('pointerdown', ev => {
   if (ev.button !== 0) return;
   updatePointer(ev); canvas.focus(); void audio.unlock();
-  if (!started) { started = true; document.body.classList.add('playing'); }
+  if (!started) { started = true; document.body.classList.add('playing'); return; }
   if (game.canRestart()) { game.reset(); return; }
   input.fireHeld = true; canvas.setPointerCapture?.(ev.pointerId);
 });
-canvas.addEventListener('pointerup', ev => { if (ev.button === 0) input.fireHeld = false; });
+window.addEventListener('pointerup', ev => { if (ev.button === 0) input.fireHeld = false; });
 canvas.addEventListener('pointercancel', () => { input.fireHeld = false; });
-canvas.addEventListener('contextmenu', ev => { ev.preventDefault(); game.toggleWeapon(); });
+canvas.addEventListener('contextmenu', ev => { ev.preventDefault(); if (started && input.focused) game.toggleWeapon(); });
 
 // Keys live on window so clicking the page margin never breaks controls;
 // modified keys (Cmd+R, Ctrl+M ...) are left to the browser.
 window.addEventListener('keydown', ev => {
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.repeat) return;
-  if (ev.code === 'Space') { ev.preventDefault(); game.toggleWeapon(); void audio.unlock(); }
-  else if (ev.code === 'KeyR') game.reset();
+  if (ev.code === 'Space') { ev.preventDefault(); if (started && input.focused) game.toggleWeapon(); void audio.unlock(); }
+  else if (ev.code === 'KeyR' && started) game.reset();
   else if (ev.code === 'KeyM') { void audio.unlock(); audio.toggle(); }
-  else if (ev.code === 'KeyH') game.showHint();
+  else if (ev.code === 'KeyH' && started) game.showHint();
 });
 
 function suspend() { input.fireHeld = false; input.focused = false; audio.setSuspended(true); last = performance.now(); acc = 0; }
@@ -52,8 +53,8 @@ function resume() { input.focused = true; audio.setSuspended(false); last = perf
 window.addEventListener('blur', suspend); window.addEventListener('focus', resume);
 document.addEventListener('visibilitychange', () => document.hidden ? suspend() : resume());
 window.addEventListener('resize', resize);
-// A 2D canvas can be evicted in the background; we repaint every frame, so just resize on restore.
-canvas.addEventListener('contextrestored', resize);
+// A 2D canvas can be evicted in the background; repaint and clear cached offscreen sprites on restore.
+canvas.addEventListener('contextrestored', () => { resetRenderCaches(); resize(); });
 
 function frame(now: number) {
   if (!running) return;
@@ -67,7 +68,7 @@ function tick(now: number) {
   while (acc >= FIXED_DT && ticks < 5) { game.update(input, FIXED_DT); acc -= FIXED_DT; ticks++; }
   if (ticks === 5 && acc >= FIXED_DT) acc = 0;
   audio.handle(game.consumeEvents()); audio.updateContinuous(game);
-  render(ctx, game, Math.min(1, acc / FIXED_DT), canvas.width / W, canvas.height / H, delta);
+  render(ctx, game, Math.min(1, acc / FIXED_DT), canvas.width / W, canvas.height / H, input.focused && started ? delta : 0);
   if (!started) drawTitle();
   if (!input.focused && started) drawPaused();
 }
@@ -101,12 +102,5 @@ if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') (win
     const n = Math.round(seconds / FIXED_DT);
     for (let i = 0; i < n; i++) { game.update(input, FIXED_DT); game.consumeEvents(); }
     render(ctx, game, 1, canvas.width / W, canvas.height / H, seconds);
-  },
-  // Dev-only: post a crop of the canvas (logical coords) to the local dev server.
-  shot: async (name: string, x = 0, y = 0, w = W, h = H) => {
-    const k = canvas.width / W, c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
-    c.getContext('2d')!.drawImage(canvas, x * k, y * k, w * k, h * k, 0, 0, c.width, c.height);
-    await fetch(`/__shot?n=${encodeURIComponent(name)}`, { method: 'POST', body: c.toDataURL('image/png') });
-    return `${c.width}x${c.height}`;
   }
 };

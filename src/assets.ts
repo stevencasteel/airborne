@@ -12,8 +12,8 @@ export const SPRITE_SIZE: Record<SpriteName, number> = { heli: 84, transport: 16
 
 export const assets: {
   plateDay: HTMLImageElement | null; plateDusk: HTMLImageElement | null;
-  sprites: Partial<Record<SpriteName, Sprite>>; ready: boolean;
-} = { plateDay: null, plateDusk: null, sprites: {}, ready: false };
+  sprites: Partial<Record<SpriteName, Sprite>>;
+} = { plateDay: null, plateDusk: null, sprites: {} };
 
 function load(src: string) {
   return new Promise<HTMLImageElement | null>(res => {
@@ -31,7 +31,6 @@ export async function loadAssets(base = './assets/') {
     const img = sprites[i]; if (!img) return;
     const w = SPRITE_SIZE[n]; assets.sprites[n] = { img, w, h: img.naturalHeight * w / img.naturalWidth };
   });
-  assets.ready = true;
 }
 
 // Canvas filters are widely supported; where they aren't, the effect simply degrades.

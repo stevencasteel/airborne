@@ -1,5 +1,5 @@
 import { assets, drawSpriteAt, type Sprite } from './assets.js';
-import { BUNKER, CACTUS, COLORS, GROUND_Y, H, HUD_H, MISSION_SECONDS, PHASES, PIVOT, RALLY_X, W, WEAPONS, groundAt } from './config.js';
+import { BUNKER, CACTUS, COLORS, GROUND_Y, H, MISSION_SECONDS, MORTAR_ORIGIN, PHASES, PIVOT, RALLY_X, SANDBAG_OVERLAY, UNITS, W, WEAPONS, groundAt } from './config.js';
 import { clamp, lerp, smoothstep } from './collision.js';
 import type { Game } from './game.js';
 import type { Aircraft, Kinematic, Particle, Tank, Trooper } from './types.js';
@@ -7,6 +7,34 @@ import type { Aircraft, Kinematic, Particle, Tank, Trooper } from './types.js';
 const TAU = Math.PI * 2;
 let clock = 0;
 const pos = (k: Kinematic, a: number) => ({ x: lerp(k.px, k.x, a), y: lerp(k.py, k.y, a) });
+
+// Pre-rendered radial puff sprites eliminate hundreds of per-frame CanvasGradient allocations.
+// Cleared on canvas contextrestored so evicted offscreen canvases are rebuilt automatically.
+const PUFF_SIZE = 64;
+const puffCache = new Map<string, HTMLCanvasElement>();
+export function resetRenderCaches() { puffCache.clear(); }
+function clearColor(c: string) {
+  return c.startsWith('rgba(') ? c.replace(/,\s*[\d.]+\)$/, ',0)') : 'rgba(0,0,0,0)';
+}
+function getPuff(color: string, fire = false): HTMLCanvasElement {
+  const key = fire ? 'fire' : color;
+  let c = puffCache.get(key);
+  if (c) return c;
+  c = document.createElement('canvas'); c.width = PUFF_SIZE; c.height = PUFF_SIZE;
+  const pctx = c.getContext('2d');
+  if (pctx) {
+    const half = PUFF_SIZE / 2;
+    const gr = pctx.createRadialGradient(half, half, 0, half, half, half);
+    if (fire) {
+      gr.addColorStop(0, 'rgba(255,240,200,0.9)'); gr.addColorStop(0.5, 'rgba(255,150,50,0.6)'); gr.addColorStop(1, 'rgba(200,60,20,0)');
+    } else {
+      gr.addColorStop(0, color); gr.addColorStop(0.45, color); gr.addColorStop(1, clearColor(color));
+    }
+    pctx.fillStyle = gr; pctx.fillRect(0, 0, PUFF_SIZE, PUFF_SIZE);
+  }
+  puffCache.set(key, c);
+  return c;
+}
 
 export function render(ctx: CanvasRenderingContext2D, g: Game, alpha: number, scaleX: number, scaleY: number, dt: number) {
   clock += dt;
@@ -30,7 +58,7 @@ export function render(ctx: CanvasRenderingContext2D, g: Game, alpha: number, sc
   drawBunker(ctx, g, dusk);
   drawParticles(ctx, g, alpha, true);
   drawAimAids(ctx, g);
-  drawWarnings(ctx, g, alpha);
+  drawWarnings(ctx, g);
   ctx.restore();
   drawGrade(ctx, g, dusk);
   drawHud(ctx, g);
@@ -71,10 +99,14 @@ function drawDecals(ctx: CanvasRenderingContext2D, g: Game) {
         ctx.beginPath(); ctx.moveTo(d.x + ox - w / 2, d.y + 1); ctx.lineTo(d.x + ox - w * 0.2, d.y - h); ctx.lineTo(d.x + ox + w * 0.4, d.y - h * 0.6); ctx.lineTo(d.x + ox + w / 2, d.y + 1); ctx.closePath(); ctx.fill();
       }
       // lingering soft smoke column
-      if (d.life > 18) for (let i = 0; i < 6; i++) {
-        const t = (clock * 0.22 + i / 6 + s) % 1, y = d.y - 4 - t * 80, x = d.x + Math.sin(t * 4 + s) * 6 + t * 18, rad = 5 + t * 16;
-        const gr = ctx.createRadialGradient(x, y, 0, x, y, rad); gr.addColorStop(0, `rgba(50,42,38,${0.28 * (1 - t) * Math.min(1, (d.life - 18) / 6)})`); gr.addColorStop(1, 'rgba(50,42,38,0)');
-        ctx.globalAlpha = 1; ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, rad, 0, TAU); ctx.fill();
+      if (d.life > 18) {
+        const puff = getPuff('rgba(50,42,38,0.32)');
+        const fade = Math.min(1, (d.life - 18) / 6);
+        for (let i = 0; i < 6; i++) {
+          const t = (clock * 0.22 + i / 6 + s) % 1, y = d.y - 4 - t * 80, x = d.x + Math.sin(t * 4 + s) * 6 + t * 18, rad = 5 + t * 16;
+          ctx.globalAlpha = (1 - t) * fade;
+          ctx.drawImage(puff, x - rad, y - rad, rad * 2, rad * 2);
+        }
       }
       ctx.restore();
     }
@@ -120,7 +152,7 @@ function drawShadows(ctx: CanvasRenderingContext2D, g: Game, a: number) {
 function drawRallyMarker(ctx: CanvasRenderingContext2D, g: Game) {
   const n = g.troopers.filter(t => t.state === 'rallied' || t.state === 'windup').length;
   if (n === 0) return;
-  const need = g.elapsed < 226 ? 3 : 4;
+  const need = g.banzaiSize();
   ctx.save(); ctx.translate(RALLY_X + 30, GROUND_Y + 14);
   for (let i = 0; i < need; i++) { ctx.fillStyle = i < n ? COLORS.hostile : 'rgba(255,240,220,0.25)'; ctx.beginPath(); ctx.arc(-((need - 1) * 7) / 2 + i * 7, 0, 2.6, 0, TAU); ctx.fill(); }
   ctx.restore();
@@ -136,7 +168,7 @@ function drawAircraft(ctx: CanvasRenderingContext2D, g: Game, a: number) {
     if (c.state === 'dying') ctx.rotate(c.kind === 'helicopter' ? Math.sin(c.spin) * 0.6 + c.spin * 0.15 : -c.spin * 0.25);
     else ctx.rotate(c.tilt);
     if (c.kind === 'helicopter') drawHeli(ctx, c, g);
-    else if (c.kind === 'transport') drawTransport(ctx, c, g);
+    else if (c.kind === 'transport') drawTransport(ctx, c);
     else drawJet(ctx, c);
     ctx.restore();
   }
@@ -164,7 +196,7 @@ function drawHeli(ctx: CanvasRenderingContext2D, h: Aircraft & { kind: 'helicopt
     ctx.fillStyle = COLORS.critical; ctx.font = '700 10px system-ui'; ctx.textAlign = 'center'; ctx.fillText('!', 0, -hh * 0.5 - 10);
   }
 }
-function drawTransport(ctx: CanvasRenderingContext2D, t: Aircraft & { kind: 'transport' }, _g: Game) {
+function drawTransport(ctx: CanvasRenderingContext2D, t: Aircraft & { kind: 'transport' }) {
   const s = assets.sprites.transport;
   const w = s?.w ?? 168, hh = s?.h ?? 74;
   if (t.state === 'dropTell' && !t.cargoReleased) {
@@ -204,7 +236,7 @@ function drawFriendlies(ctx: CanvasRenderingContext2D, g: Game, a: number) {
   for (const f of g.friendlies) {
     const p = pos(f, a);
     ctx.save(); ctx.translate(p.x, p.y);
-    const w = s?.w ?? 82, h = s?.h ?? 30;
+    const w = s?.w ?? 82;
     const gr = ctx.createLinearGradient(-w * 0.44, 0, -w * 0.44 - 30, 0); gr.addColorStop(0, 'rgba(220,255,255,0.95)'); gr.addColorStop(1, 'rgba(80,200,255,0)');
     ctx.fillStyle = gr; ctx.beginPath(); ctx.moveTo(-w * 0.44, -4); ctx.lineTo(-w * 0.44 - 30, 0); ctx.lineTo(-w * 0.44, 5); ctx.closePath(); ctx.fill();
     if (s) drawSpriteAt(ctx, s, 0, 0, 0, true, 'hue-rotate(165deg) saturate(0.75) brightness(1.05)');
@@ -212,24 +244,25 @@ function drawFriendlies(ctx: CanvasRenderingContext2D, g: Game, a: number) {
     ctx.restore();
   }
   for (const r of g.rockets) {
+    const p = pos(r, a);
     ctx.strokeStyle = 'rgba(200,255,250,0.8)'; ctx.lineWidth = 2; ctx.beginPath();
-    r.trail.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.stroke();
-    ctx.fillStyle = COLORS.relief; ctx.beginPath(); ctx.arc(r.x, r.y, 3, 0, TAU); ctx.fill();
+    r.trail.forEach((pt, i) => i ? ctx.lineTo(pt.x, pt.y) : ctx.moveTo(pt.x, pt.y)); ctx.stroke();
+    ctx.fillStyle = COLORS.relief; ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, TAU); ctx.fill();
   }
 }
 
 // ---- ground units ---------------------------------------------------------------
 function drawTanks(ctx: CanvasRenderingContext2D, g: Game, a: number) {
-  for (const t of g.tanks) { if (!t.alive) continue; drawTank(ctx, t, pos(t, a), g); }
+  for (const t of g.tanks) { if (!t.alive) continue; drawTank(ctx, t, pos(t, a)); }
 }
-function drawTank(ctx: CanvasRenderingContext2D, t: Tank, p: { x: number; y: number }, _g: Game) {
+function drawTank(ctx: CanvasRenderingContext2D, t: Tank, p: { x: number; y: number }) {
   const s = assets.sprites.tank, w = s?.w ?? 64, h = s?.h ?? 35;
   const air = t.state === 'descending' || t.state === 'hardFall';
   if (air && t.canopy) drawCanopy(ctx, p.x, p.y - h * 0.45, 1, 42, 30, Math.sin(clock * 1.6 + t.id) * 0.06, true);
   ctx.save(); ctx.translate(p.x + t.recoil * 2.5, p.y);
   if (air) ctx.rotate(Math.sin(clock * 2 + t.id) * 0.05);
-  // barrel from the turret mantlet (sprite's turret sits up-left of centre)
-  const bx = -w * 0.18, by = -h * 0.28, len = 30 - t.recoil * 6;
+  // barrel from the turret mantlet (shared with sim muzzle calculation)
+  const bx = UNITS.tankBarrelOffset.x, by = UNITS.tankBarrelOffset.y, len = UNITS.tankBarrelLen - t.recoil * 6;
   ctx.strokeStyle = '#3A2E24'; ctx.lineWidth = 5; ctx.lineCap = 'round';
   ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + Math.cos(t.barrel) * len, by + Math.sin(t.barrel) * len); ctx.stroke();
   ctx.strokeStyle = '#8D7556'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + Math.cos(t.barrel) * (len - 1), by + Math.sin(t.barrel) * (len - 1)); ctx.stroke();
@@ -237,7 +270,7 @@ function drawTank(ctx: CanvasRenderingContext2D, t: Tank, p: { x: number; y: num
   if (s) drawSpriteAt(ctx, s, 0, 0, t.hitFlash);
   else { ctx.fillStyle = '#B48A5A'; ctx.fillRect(-28, -6, 56, 14); ctx.fillRect(-14, -16, 26, 11); }
   if (t.state === 'aiming') {
-    const k = 1 - clamp(t.stateTimer / 0.95, 0, 1), tip = { x: bx + Math.cos(t.barrel) * len, y: by + Math.sin(t.barrel) * len };
+    const k = 1 - clamp(t.stateTimer / UNITS.tankAimTime, 0, 1), tip = { x: bx + Math.cos(t.barrel) * len, y: by + Math.sin(t.barrel) * len };
     ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = `rgba(255,${200 - k * 120},80,${0.35 + k * 0.6})`;
     ctx.beginPath(); ctx.arc(tip.x, tip.y, 3 + k * 5 + Math.sin(clock * 40) * 1.5, 0, TAU); ctx.fill(); ctx.globalCompositeOperation = 'source-over';
   }
@@ -377,12 +410,6 @@ function drawParticles(ctx: CanvasRenderingContext2D, g: Game, a: number, front:
   }
   ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
 }
-const clearCache = new Map<string, string>();
-function clear(c: string) {
-  let v = clearCache.get(c);
-  if (!v) { v = c.startsWith('rgba(') ? c.replace(/,\s*[\d.]+\)$/, ',0)') : 'rgba(0,0,0,0)'; clearCache.set(c, v); }
-  return v;
-}
 function drawParticle(ctx: CanvasRenderingContext2D, p: Particle, a: number) {
   if (p.life <= 0) return;
   const x = lerp(p.px, p.x, a), y = lerp(p.py, p.y, a), k = clamp(p.life / p.maxLife, 0, 1);
@@ -392,14 +419,13 @@ function drawParticle(ctx: CanvasRenderingContext2D, p: Particle, a: number) {
       // soft puff: solid core fading to transparent edge so overlapping puffs blend into a plume
       const r = Math.max(0.5, p.size) * 1.35;
       ctx.globalAlpha = Math.min(1, k * 1.8) * 0.85;
-      const gr = ctx.createRadialGradient(x, y, 0, x, y, r);
-      gr.addColorStop(0, p.color); gr.addColorStop(0.45, p.color); gr.addColorStop(1, clear(p.color));
-      ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); break;
+      ctx.drawImage(getPuff(p.color), x - r, y - r, r * 2, r * 2);
+      break;
     }
     case 'fire': {
       ctx.globalAlpha = k; const r = Math.max(0.5, p.size);
-      const gr = ctx.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(255,240,200,0.9)'); gr.addColorStop(0.5, 'rgba(255,150,50,0.6)'); gr.addColorStop(1, 'rgba(200,60,20,0)');
-      ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); break;
+      ctx.drawImage(getPuff(p.color, true), x - r, y - r, r * 2, r * 2);
+      break;
     }
     case 'spark':
       ctx.globalAlpha = k; ctx.strokeStyle = p.color; ctx.lineWidth = p.size; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - p.vx * 0.03, y - p.vy * 0.03); ctx.stroke(); break;
@@ -408,8 +434,6 @@ function drawParticle(ctx: CanvasRenderingContext2D, p: Particle, a: number) {
     case 'rag':
       ctx.globalAlpha = Math.min(1, k * 2); ctx.save(); ctx.translate(x, y); ctx.rotate(Math.sin(p.angle) * 0.8); ctx.fillStyle = p.color;
       ctx.beginPath(); ctx.moveTo(-p.size, 0); ctx.quadraticCurveTo(0, -p.size * (0.4 + 0.4 * Math.sin(p.angle * 3)), p.size, 0); ctx.quadraticCurveTo(0, p.size * 0.3, -p.size, 0); ctx.fill(); ctx.restore(); break;
-    case 'flash':
-      ctx.globalAlpha = k; ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(x, y, p.size, 0, TAU); ctx.fill(); break;
   }
 }
 
@@ -420,7 +444,7 @@ function drawBunker(ctx: CanvasRenderingContext2D, g: Game, dusk: number) {
   // Mortar tube: sits left of the AA mount, angle follows the actual ballistic solution.
   const sol = g.mortarSolution(g.mortarTargetX);
   const mAng = Math.atan2(sol.vy, sol.vx);
-  const mx = PIVOT.x - 26, my = PIVOT.y + 6;
+  const mx = MORTAR_ORIGIN.x, my = MORTAR_ORIGIN.y;
   if (!lost) {
     ctx.save(); ctx.translate(mx, my + g.mortarRecoil * 2); ctx.rotate(mAng);
     const hot = g.mortarHeat.value;
@@ -439,7 +463,7 @@ function drawBunker(ctx: CanvasRenderingContext2D, g: Game, dusk: number) {
     ctx.fillStyle = '#5E6B70'; ctx.beginPath(); ctx.roundRect(-10, -8, 18, 16, 4); ctx.fill();
     ctx.fillStyle = '#3B4549'; ctx.fillRect(-14, -3, 6, 10);
     if (g.muzzleFlash > 0) {
-      ctx.globalCompositeOperation = 'lighter'; const r = 9 + Math.random() * 5;
+      ctx.globalCompositeOperation = 'lighter'; const r = 11.5 + Math.sin(clock * 90) * 2.5;
       const gr = ctx.createRadialGradient(40, 0, 0, 40, 0, r); gr.addColorStop(0, 'rgba(255,255,230,1)'); gr.addColorStop(0.5, 'rgba(160,240,255,0.8)'); gr.addColorStop(1, 'rgba(120,220,255,0)');
       ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(40, 0, r, 0, TAU); ctx.fill(); ctx.globalCompositeOperation = 'source-over';
     }
@@ -459,7 +483,7 @@ function drawBunker(ctx: CanvasRenderingContext2D, g: Game, dusk: number) {
   }
   // Re-draw the front sandbags over the gun bases so the pit has depth.
   const src = [assets.plateDay, assets.plateDusk];
-  const fx = 62, fy = 376, fw = 160, fh = 30;
+  const { x: fx, y: fy, w: fw, h: fh } = SANDBAG_OVERLAY;
   for (let i = 0; i < 2; i++) {
     const img = src[i]; if (!img) continue;
     const al = i === 0 ? 1 : dusk; if (al <= 0.001) continue;
@@ -467,11 +491,10 @@ function drawBunker(ctx: CanvasRenderingContext2D, g: Game, dusk: number) {
     ctx.globalAlpha = al; ctx.drawImage(img, fx * sxk, fy * syk, fw * sxk, fh * syk, fx, fy, fw, fh);
   }
   ctx.globalAlpha = 1;
-  // damage: scorch + sparks per missing integrity
+  // damage: scorch marks per missing integrity (smoke emitted in sim)
   for (let i = 0; i < 3 - g.integrity; i++) {
     const x = BUNKER.x - 40 + i * 38, y = BUNKER.y + 2;
     ctx.fillStyle = 'rgba(20,14,10,0.55)'; ctx.beginPath(); ctx.ellipse(x, y, 16, 7, 0, 0, TAU); ctx.fill();
-    if (Math.random() < 0.15) g.addParticle(x, y - 6, 'smoke', Math.random() * 10 - 5, -30, 1.2, 3, 10, 'rgba(40,34,30,0.5)');
   }
 }
 function mixHeat(base: string, heat: number) {
@@ -495,7 +518,7 @@ function drawAimAids(ctx: CanvasRenderingContext2D, g: Game) {
   }
 }
 
-function drawWarnings(ctx: CanvasRenderingContext2D, g: Game, _a: number) {
+function drawWarnings(ctx: CanvasRenderingContext2D, g: Game) {
   for (const j of g.aircraft) {
     if (j.kind !== 'jet' || j.state !== 'warning') continue;
     const k = 0.5 + 0.5 * Math.sin(clock * 22);
@@ -607,7 +630,7 @@ function drawFooter(ctx: CanvasRenderingContext2D, g: Game) {
 
 function drawStatus(ctx: CanvasRenderingContext2D, g: Game) {
   if (g.status === 'relief' && g.reliefPhase >= 2) {
-    const k = clamp((g.statusTimer - 2.2) / 0.6, 0, 1);
+    const k = clamp((g.statusTimer - g.reliefBannerAt) / 0.6, 0, 1);
     ctx.fillStyle = `rgba(10,30,30,${0.35 * k})`; ctx.fillRect(0, 0, W, H);
     ctx.globalAlpha = k; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.font = '900 54px system-ui'; ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(10,20,20,0.6)'; ctx.strokeText('RELIEF ARRIVED', W / 2, H / 2 - 40);
