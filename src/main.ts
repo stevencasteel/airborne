@@ -32,7 +32,7 @@ canvas.addEventListener('pointerdown', ev => {
   updatePointer(ev); canvas.focus(); void audio.unlock();
   if (!started) { started = true; document.body.classList.add('playing'); return; }
   if (game.canRestart()) { game.reset(); return; }
-  input.fireHeld = true; canvas.setPointerCapture?.(ev.pointerId);
+  input.fireHeld = true; game.queueFire(); canvas.setPointerCapture?.(ev.pointerId);
 });
 window.addEventListener('pointerup', ev => { if (ev.button === 0) input.fireHeld = false; });
 canvas.addEventListener('pointercancel', () => { input.fireHeld = false; });

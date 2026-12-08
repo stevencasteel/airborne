@@ -341,13 +341,17 @@ function drawProjectiles(ctx: CanvasRenderingContext2D, g: Game, a: number) {
   ctx.globalCompositeOperation = 'lighter';
   for (const s of g.aaShells) {
     if (!s.alive) continue;
+    const curving = s.turnRate > 0.018;
     for (let i = 1; i < s.trail.length; i++) {
       const p0 = s.trail[i - 1]!, p1 = s.trail[i]!, k = i / s.trail.length;
-      ctx.strokeStyle = `rgba(150,240,255,${k * 0.55})`; ctx.lineWidth = 1 + k * 2; ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+      ctx.strokeStyle = curving ? `rgba(220,252,255,${k * 0.85})` : `rgba(150,240,255,${k * 0.55})`;
+      ctx.lineWidth = (curving ? 1.8 : 1) + k * (curving ? 2.8 : 2);
+      ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
     }
     const p = pos(s, a);
-    const gr = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 7); gr.addColorStop(0, 'rgba(255,255,230,1)'); gr.addColorStop(0.4, 'rgba(160,240,255,0.7)'); gr.addColorStop(1, 'rgba(120,220,255,0)');
-    ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(p.x, p.y, 7, 0, TAU); ctx.fill();
+    const r = curving ? 8.5 : 7;
+    const gr = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r); gr.addColorStop(0, 'rgba(255,255,230,1)'); gr.addColorStop(0.4, curving ? 'rgba(200,250,255,0.85)' : 'rgba(160,240,255,0.7)'); gr.addColorStop(1, 'rgba(120,220,255,0)');
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fill();
   }
   ctx.globalCompositeOperation = 'source-over';
   for (const m of g.mortarShells) {
@@ -573,8 +577,8 @@ function drawHud(ctx: CanvasRenderingContext2D, g: Game) {
 
   // Weapons
   const cx = W / 2; panel(ctx, cx - 150, 12, 300, 40);
-  weaponChip(ctx, cx - 142, 18, 'AA GUN', g.weapon === 'aa', g.aaHeat, WEAPONS.aa.warn, COLORS.friendly);
-  weaponChip(ctx, cx + 4, 18, 'MORTAR', g.weapon === 'mortar', g.mortarHeat, WEAPONS.mortar.warn, COLORS.mortar);
+  weaponChip(ctx, cx - 142, 18, 'AA GUN', g.weapon === 'aa', g.aaHeat, WEAPONS.aa.warn, COLORS.friendly, g.weapon !== 'aa' ? g.ventFlash : 0);
+  weaponChip(ctx, cx + 4, 18, 'MORTAR', g.weapon === 'mortar', g.mortarHeat, WEAPONS.mortar.warn, COLORS.mortar, g.weapon !== 'mortar' ? g.ventFlash : 0);
 
   // Integrity
   panel(ctx, W - 150, 12, 136, 40);
@@ -586,9 +590,13 @@ function drawHud(ctx: CanvasRenderingContext2D, g: Game) {
     if (!on) { ctx.strokeStyle = COLORS.critical; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x + 2, 34); ctx.lineTo(x + 26, 46); ctx.stroke(); }
   }
 }
-function weaponChip(ctx: CanvasRenderingContext2D, x: number, y: number, label: string, active: boolean, heat: { value: number; overheated: boolean }, warn: number, color: string) {
-  ctx.globalAlpha = active ? 1 : 0.45;
+function weaponChip(ctx: CanvasRenderingContext2D, x: number, y: number, label: string, active: boolean, heat: { value: number; overheated: boolean }, warn: number, color: string, ventFlash = 0) {
+  ctx.globalAlpha = active ? 1 : Math.max(0.45, ventFlash);
   if (active) { ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.beginPath(); ctx.roundRect(x, y, 138, 28, 7); ctx.fill(); ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.stroke(); }
+  else if (ventFlash > 0.02) {
+    ctx.fillStyle = `rgba(255,255,255,${ventFlash * 0.22})`; ctx.beginPath(); ctx.roundRect(x, y, 138, 28, 7); ctx.fill();
+    ctx.strokeStyle = `rgba(255,255,255,${ventFlash * 0.9})`; ctx.lineWidth = 1.6; ctx.stroke();
+  }
   ctx.fillStyle = active ? color : COLORS.textMuted; ctx.font = '800 11px system-ui'; ctx.textAlign = 'left'; ctx.fillText(label, x + 8, y + 10);
   const bw = 122, bx = x + 8, by = y + 18;
   ctx.fillStyle = 'rgba(255,240,220,0.15)'; ctx.fillRect(bx, by, bw, 5);
@@ -666,6 +674,17 @@ function drawCursor(ctx: CanvasRenderingContext2D, g: Game) {
   // heat arc around the reticle
   ctx.strokeStyle = heat.value > 0.85 ? COLORS.heatHot : heat.value > 0.65 ? COLORS.warning : 'rgba(255,255,255,0.5)'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.arc(0, 0, 17, -Math.PI / 2, -Math.PI / 2 + TAU * clamp(heat.value, 0, 1)); ctx.stroke();
+  if (g.hitMarker > 0) {
+    const hm = clamp(g.hitMarker / 0.11, 0, 1);
+    ctx.globalAlpha = hm;
+    ctx.strokeStyle = g.hitMarkerColor; ctx.lineWidth = 2; ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (const [dx, dy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]] as const) {
+      ctx.moveTo(dx * 6, dy * 6); ctx.lineTo(dx * 12, dy * 12);
+    }
+    ctx.stroke();
+    ctx.lineCap = 'butt'; ctx.globalAlpha = 1;
+  }
   ctx.restore();
 }
 function reticle(ctx: CanvasRenderingContext2D, aa: boolean) {

@@ -188,6 +188,10 @@ export class AudioManager {
         this.tone(x, 'sawtooth', 220, 110, 0.08, 0.3);
         break;
       case 'vented': this.tone(x, 'triangle', 660, 990, 0.06, 0.09); break;
+      case 'hotSwapVent':
+        this.burst(x, 'highpass', 3200, 1600, 0.7, 0.18, 0.14);
+        this.tone(x, 'triangle', 1100, 1500, 0.07, 0.04);
+        break;
       case 'ricochet': this.tone(x, 'triangle', 2200, 900, 0.06, 0.12); break;
       case 'canopyCut': this.burst(x, 'bandpass', 2400, 1200, 3, 0.18, 0.08); this.tone(x, 'triangle', 700, 300, 0.06, 0.12); break;
       case 'trooperDown': this.tone(x, 'square', 300, 140, 0.04, 0.06); break;

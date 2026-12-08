@@ -5,7 +5,7 @@ export interface HeatState { value: number; overheated: boolean; lock: number; c
 export interface InputState { mouse: Vec; fireHeld: boolean; focused: boolean; }
 
 export type GameEventType =
-  | 'aaShot' | 'mortarShot' | 'mortarWhistle' | 'overheat' | 'vented' | 'impact' | 'vehicleHit' | 'vehicleDestroyed' | 'ricochet'
+  | 'aaShot' | 'mortarShot' | 'mortarWhistle' | 'overheat' | 'vented' | 'hotSwapVent' | 'impact' | 'vehicleHit' | 'vehicleDestroyed' | 'ricochet'
   | 'canopyCut' | 'trooperDown' | 'splat' | 'tankFire' | 'tankLock' | 'jetWarning' | 'missileRelease' | 'banzaiWarning'
   | 'commandoWarning' | 'bunkerHit' | 'bunkerDestroyed' | 'relief' | 'friendlyJet' | 'transportDrop' | 'lost';
 export interface GameEvent { type: GameEventType; x?: number; y?: number; strength?: number; }
@@ -33,7 +33,7 @@ export interface Tank extends Kinematic {
   kind: 'tank'; state: 'descending' | 'hardFall' | 'driving' | 'aiming' | 'recovery' | 'dead'; canopy: boolean; fallStartY: number;
   hp: number; stateTimer: number; slotX: number; shotCooldown: number; recoil: number; hitFlash: number; barrel: number; smokeTimer: number;
 }
-export interface AAShell extends Kinematic { kind: 'aa'; life: number; angle: number; initialDx: number; initialDy: number; radius: number; trail: Vec[]; }
+export interface AAShell extends Kinematic { kind: 'aa'; life: number; angle: number; turnRate: number; initialDx: number; initialDy: number; radius: number; trail: Vec[]; }
 export interface MortarShell extends Kinematic { kind: 'mortar'; radius: number; whistled: boolean; trail: Vec[]; }
 export interface TankShell extends Kinematic { kind: 'tankShell'; radius: number; angle: number; trail: Vec[]; }
 export interface Missile extends Kinematic { kind: 'missile'; radius: number; angle: number; trail: Vec[]; }

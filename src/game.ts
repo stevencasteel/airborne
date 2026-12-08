@@ -2,7 +2,7 @@ import {
   BUNKER, BUNKER_RADIUS, COLORS, FIXED_DT, GAMEPLAY_SEED, GROUND_Y, KNOLL_FOOT_X, LIMITS, MISSION_SECONDS, MORTAR_ORIGIN, PHASE_TIME, PHASES,
   PIVOT, RALLY_X, SCHEDULE, TANK_SLOTS, UNITS, W, WEAPONS, groundAt
 } from './config.js';
-import { clamp, dist2, lerp, norm, sweptHit, turnToward } from './collision.js';
+import { angleDelta, clamp, dist2, lerp, norm, sweptHit, turnToward } from './collision.js';
 import { Rng } from './rng.js';
 import type {
   AAShell, Aircraft, BanzaiGroup, Decal, EnemyProjectile, Explosion, FriendlyJet, GameEvent, HeatState, Helicopter, InputState, Jet,
@@ -28,6 +28,10 @@ export class Game {
   aaRecoil = 0;
   mortarRecoil = 0;
   muzzleFlash = 0;
+  fireBuffer = 0;
+  ventFlash = 0;
+  hitMarker = 0;
+  hitMarkerColor: string = COLORS.fireCore;
   nextId = 1;
   rng = new Rng(GAMEPLAY_SEED);
   fx = new Rng(0xA17B0A);
@@ -75,6 +79,7 @@ export class Game {
     this.elapsed = 0; this.status = 'active'; this.statusTimer = 0; this.integrity = 3; this.spawnProtection = 1.2; this.damageGrace = 0;
     this.weapon = 'aa'; this.aaHeat = { value: 0, overheated: false, lock: 0, cooldown: 0 }; this.mortarHeat = { value: 0, overheated: false, lock: 0, cooldown: 0 };
     this.aimAngle = deg(30); this.mortarTargetX = 520; this.switchAnim = 0; this.aaRecoil = 0; this.mortarRecoil = 0; this.muzzleFlash = 0;
+    this.fireBuffer = 0; this.ventFlash = 0; this.hitMarker = 0; this.hitMarkerColor = COLORS.fireCore;
     this.nextId = 1; this.rng = new Rng(GAMEPLAY_SEED); this.fx = new Rng(0xA17B0A);
     this.aircraft = []; this.troopers = []; this.tanks = []; this.aaShells = []; this.mortarShells = []; this.enemyProjectiles = [];
     this.banzai = []; this.explosions = []; this.particles = []; this.decals = []; this.friendlies = []; this.rockets = []; this.events = [];
@@ -91,12 +96,27 @@ export class Game {
 
   consumeEvents() { const e = this.events; this.events = []; return e; }
   showHint() { this.hintReplay = true; this.hintElapsed = 0; }
+  queueFire() { if (this.status === 'active') this.fireBuffer = 0.14; }
   toggleWeapon() {
     if (this.status !== 'active') return;
+    const out = this.weapon === 'aa' ? this.aaHeat : this.mortarHeat;
+    const warn = this.weapon === 'aa' ? WEAPONS.aa.warn : WEAPONS.mortar.warn;
+    if (!out.overheated && out.value >= warn) {
+      out.value = Math.max(0, out.value - WEAPONS.hotSwapVent);
+      this.ventFlash = 1;
+      this.events.push({ type: 'hotSwapVent', x: PIVOT.x, y: PIVOT.y });
+      const ox = this.weapon === 'aa' ? PIVOT.x + 12 : MORTAR_ORIGIN.x + 8;
+      const oy = this.weapon === 'aa' ? PIVOT.y - 6 : MORTAR_ORIGIN.y - 6;
+      for (let i = 0; i < 8; i++) {
+        this.addParticle(ox, oy, 'smoke', this.fx.range(-35, 35), this.fx.range(-85, -35), this.fx.range(0.4, 0.75), 3.5, 11, 'rgba(245,250,255,0.65)');
+      }
+    }
     this.weapon = this.weapon === 'aa' ? 'mortar' : 'aa'; this.hintSwitched = true;
   }
   canRestart() { return (this.status === 'lost' && this.statusTimer > 1.2) || (this.status === 'relief' && this.reliefPhase >= 3); }
   banzaiSize() { return this.elapsed < PHASE_TIME.airAlarm ? UNITS.banzaiSizeEarly : UNITS.banzaiSizeLate; }
+
+  private triggerHitMarker(color: string) { this.hitMarker = 0.11; this.hitMarkerColor = color; }
 
   private freezeInterpolation() {
     for (const a of this.aircraft) { a.px = a.x; a.py = a.y; }
@@ -115,6 +135,9 @@ export class Game {
     this.shake = Math.max(0, this.shake - dt * 7); this.shakePhase += dt * 40;
     this.flash = Math.max(0, this.flash - dt * 4); this.damageVignette = Math.max(0, this.damageVignette - dt * 1.2);
     this.aaRecoil = Math.max(0, this.aaRecoil - dt * 11); this.mortarRecoil = Math.max(0, this.mortarRecoil - dt * 5); this.muzzleFlash = Math.max(0, this.muzzleFlash - dt);
+    this.fireBuffer = Math.max(0, this.fireBuffer - dt);
+    this.ventFlash = Math.max(0, this.ventFlash - dt * 2.8);
+    this.hitMarker = Math.max(0, this.hitMarker - dt);
     this.switchAnim = clamp(this.switchAnim + (this.weapon === 'mortar' ? dt : -dt) * 9, 0, 1);
     if (this.captionTimer > 0) { this.captionTimer -= dt; if (this.captionTimer <= 0) { this.caption = ''; this.captionSub = ''; } }
     this.hintElapsed += dt;
@@ -143,7 +166,7 @@ export class Game {
     if (this.elapsed >= MISSION_SECONDS) { this.beginRelief(); return; }
 
     this.updateHeat(input, dt);
-    if (input.fireHeld) this.tryFire();
+    if ((input.fireHeld || this.fireBuffer > 0) && this.tryFire()) this.fireBuffer = 0;
     this.processSchedule();
     this.updateAircraft(dt);
     this.updateTroopers(dt);
@@ -174,9 +197,9 @@ export class Game {
     aa.cooldown = Math.max(0, aa.cooldown - dt); mo.cooldown = Math.max(0, mo.cooldown - dt);
     aa.lock = Math.max(0, aa.lock - dt); mo.lock = Math.max(0, mo.lock - dt);
     const aaCool = input.fireHeld && this.weapon === 'aa' ? WEAPONS.aa.coolHeld : WEAPONS.aa.coolIdle;
-    // The stowed weapon cools 25% faster: rewards juggling.
-    aa.value = Math.max(0, aa.value - aaCool * (this.weapon === 'mortar' ? 1.25 : 1) * dt);
-    mo.value = Math.max(0, mo.value - WEAPONS.mortar.cool * (this.weapon === 'aa' ? 1.25 : 1) * dt);
+    // The stowed weapon cools faster: rewards juggling.
+    aa.value = Math.max(0, aa.value - aaCool * (this.weapon === 'mortar' ? WEAPONS.stowedCoolMult : 1) * dt);
+    mo.value = Math.max(0, mo.value - WEAPONS.mortar.cool * (this.weapon === 'aa' ? WEAPONS.stowedCoolMult : 1) * dt);
     if (aa.overheated && aa.lock <= 0 && aa.value <= WEAPONS.aa.resumeHeat) { aa.overheated = false; this.events.push({ type: 'vented', x: PIVOT.x, y: PIVOT.y }); }
     if (mo.overheated && mo.lock <= 0 && mo.value <= WEAPONS.mortar.resumeHeat) { mo.overheated = false; this.events.push({ type: 'vented', x: PIVOT.x, y: PIVOT.y }); }
     const hot = this.weapon === 'aa' ? aa : mo;
@@ -193,22 +216,23 @@ export class Game {
     return { x0, y0, vx, vy, t };
   }
 
-  private tryFire() {
-    if (this.status !== 'active' || this.switchAnim > 0.05 && this.switchAnim < 0.95) return;
+  private tryFire(): boolean {
+    if (this.status !== 'active' || (this.switchAnim > 0.05 && this.switchAnim < 0.95)) return false;
     if (this.weapon === 'aa') {
       const h = this.aaHeat;
-      if (h.cooldown > 0 || h.overheated || this.aaShells.length >= LIMITS.aaShells) return;
+      if (h.cooldown > 0 || h.overheated || this.aaShells.length >= LIMITS.aaShells) return false;
       const a = this.aimAngle, m = this.muzzlePos();
       const vx = Math.cos(a) * WEAPONS.aa.speed, vy = -Math.sin(a) * WEAPONS.aa.speed;
-      this.aaShells.push({ id: this.id(), kind: 'aa', x: m.x, y: m.y, px: m.x, py: m.y, vx, vy, alive: true, life: WEAPONS.aa.life, angle: Math.atan2(vy, vx), initialDx: Math.cos(a), initialDy: -Math.sin(a), radius: WEAPONS.aa.radius, trail: [{ x: m.x, y: m.y }] });
+      this.aaShells.push({ id: this.id(), kind: 'aa', x: m.x, y: m.y, px: m.x, py: m.y, vx, vy, alive: true, life: WEAPONS.aa.life, angle: Math.atan2(vy, vx), turnRate: 0, initialDx: Math.cos(a), initialDy: -Math.sin(a), radius: WEAPONS.aa.radius, trail: [{ x: m.x, y: m.y }] });
       h.cooldown = WEAPONS.aa.interval; h.value = Math.min(1.08, h.value + WEAPONS.aa.heatPerShot);
       this.aaRecoil = 1; this.muzzleFlash = 0.06; this.shake = Math.max(this.shake, 0.6);
       this.events.push({ type: 'aaShot', x: m.x, y: m.y, strength: h.value }); this.hintFired = true;
       this.addParticle(PIVOT.x - 4, PIVOT.y + 2, 'brass', this.fx.range(-70, -30), this.fx.range(-120, -70), 0.9, 1.6, 0, '#E8C060');
       if (h.value >= 1) { h.overheated = true; h.lock = WEAPONS.aa.lockMin; this.events.push({ type: 'overheat', x: PIVOT.x, y: PIVOT.y }); this.shake = Math.max(this.shake, 1); this.sayOnce('heat', 'GUN OVERHEATED', 'Ease off the trigger, or switch to the mortar.', 2); }
+      return true;
     } else {
       const h = this.mortarHeat;
-      if (h.cooldown > 0 || h.overheated || this.mortarShells.length >= LIMITS.mortarShells) return;
+      if (h.cooldown > 0 || h.overheated || this.mortarShells.length >= LIMITS.mortarShells) return false;
       const s = this.mortarSolution(this.mortarTargetX);
       this.mortarShells.push({ id: this.id(), kind: 'mortar', x: s.x0, y: s.y0, px: s.x0, py: s.y0, vx: s.vx, vy: s.vy, alive: true, radius: WEAPONS.mortar.radius, whistled: false, trail: [] });
       h.cooldown = WEAPONS.mortar.interval; h.value = Math.min(1.08, h.value + WEAPONS.mortar.heatPerShot);
@@ -216,6 +240,7 @@ export class Game {
       this.events.push({ type: 'mortarShot', x: s.x0, y: s.y0 }); this.hintFired = true;
       for (let i = 0; i < 7; i++) this.addParticle(s.x0, s.y0 - 4, 'smoke', s.vx * 0.12 + this.fx.range(-30, 30), s.vy * 0.12 + this.fx.range(-30, 10), this.fx.range(0.5, 1.1), 3, 16, 'rgba(225,215,240,0.55)');
       if (h.value >= 1) { h.overheated = true; h.lock = WEAPONS.mortar.lockMin; this.events.push({ type: 'overheat', x: PIVOT.x, y: PIVOT.y }); }
+      return true;
     }
   }
 
@@ -535,11 +560,15 @@ export class Game {
       if (!s.alive) continue;
       s.px = s.x; s.py = s.y; s.life -= dt; if (s.life <= 0) { this.flak(s.x, s.y); s.alive = false; continue; }
       const m = this.lastInput.mouse;
-      if (m.y < GROUND_Y - 4 && this.status === 'active') {
+      if (m.y < GROUND_Y + 12 && this.status === 'active') {
+        const prevAngle = s.angle;
         const desired = Math.atan2(m.y - s.y, m.x - s.x);
         let a = turnToward(s.angle, desired, deg(WEAPONS.aa.steerDegPerSec) * dt);
         if (Math.cos(a) * s.initialDx + Math.sin(a) * s.initialDy < 0.05) a = s.angle;
+        s.turnRate = Math.abs(angleDelta(prevAngle, a));
         s.angle = a; s.vx = Math.cos(a) * WEAPONS.aa.speed; s.vy = Math.sin(a) * WEAPONS.aa.speed;
+      } else {
+        s.turnRate = 0;
       }
       s.x += s.vx * dt; s.y += s.vy * dt; s.trail.push({ x: s.x, y: s.y }); if (s.trail.length > 7) s.trail.shift();
       if (collide) this.resolveAAHit(s);
@@ -560,7 +589,7 @@ export class Game {
         }
         if (!direct) for (const p of this.enemyProjectiles) if (p.alive) {
           const ht = sweptHit(m.px, m.py, m.x, m.y, p.px, p.py, p.x, p.y, 10 + m.radius);
-          if (ht !== null) { m.x = lerp(m.px, m.x, ht); m.y = lerp(m.py, m.y, ht); p.alive = false; direct = true; break; }
+          if (ht !== null) { m.x = lerp(m.px, m.x, ht); m.y = lerp(m.py, m.y, ht); p.alive = false; this.triggerHitMarker(COLORS.friendly); direct = true; break; }
         }
         if (!direct) for (const t of this.tanks) if (t.alive && (t.state === 'descending' || t.state === 'hardFall')) {
           const ht = sweptHit(m.px, m.py, m.x, m.y, t.px, t.py, t.x, t.y, 22 + m.radius);
@@ -577,7 +606,7 @@ export class Game {
     const hits: Hit[] = [];
     const add = (t: number | null, priority: number, act: () => void) => { if (t !== null) hits.push({ t, priority, act }); };
     for (const p of this.enemyProjectiles) if (p.alive) add(sweptHit(s.px, s.py, s.x, s.y, p.px, p.py, p.x, p.y, s.radius + p.radius + 2), 1, () => {
-      p.alive = false; this.events.push({ type: 'impact', x: p.x, y: p.y, strength: 0.6 }); this.explode(p.x, p.y, 0.5, 'air');
+      p.alive = false; this.triggerHitMarker(COLORS.friendly); this.events.push({ type: 'impact', x: p.x, y: p.y, strength: 0.6 }); this.explode(p.x, p.y, 0.5, 'air');
     });
     for (const t of this.troopers) {
       if (!t.alive) continue;
@@ -608,6 +637,7 @@ export class Game {
   private cutCanopy(t: Trooper) {
     if (t.state !== 'parachute') return;
     t.state = 'hardFall'; t.fallStartY = t.y; t.vy = 40; t.canopy = 0;
+    this.triggerHitMarker(COLORS.fireCore);
     this.events.push({ type: 'canopyCut', x: t.x, y: t.y - 24 });
     this.addParticle(t.x, t.y - 26, 'rag', this.fx.range(-20, 20), -30, 1.6, 10, 0, COLORS.canopy);
     if (groundAt(t.x) - t.y > UNITS.lethalFall) this.sayOnce('cut', 'CHUTE CUT', 'High cuts are fatal. Low cuts only stun.', 2);
@@ -615,6 +645,7 @@ export class Game {
   private cutTankCanopy(t: Tank) {
     if (!t.canopy) return;
     t.canopy = false; t.fallStartY = t.y; t.state = 'hardFall'; t.vy = 30;
+    this.triggerHitMarker(COLORS.fireCore);
     this.events.push({ type: 'canopyCut', x: t.x, y: t.y - 36 });
     this.addParticle(t.x, t.y - 38, 'rag', this.fx.range(-20, 20), -20, 1.8, 16, 0, COLORS.canopy);
   }
@@ -639,7 +670,7 @@ export class Game {
       }
     }
     for (const p of this.enemyProjectiles) if (p.alive && dist2(x, y, p.x, p.y) <= 46 ** 2) {
-      p.alive = false; this.explode(p.x, p.y, 0.4, 'air'); this.events.push({ type: 'impact', x: p.x, y: p.y, strength: 0.5 });
+      p.alive = false; this.triggerHitMarker(COLORS.friendly); this.explode(p.x, p.y, 0.4, 'air'); this.events.push({ type: 'impact', x: p.x, y: p.y, strength: 0.5 });
     }
   }
 
@@ -682,7 +713,7 @@ export class Game {
   // ---- damage ---------------------------------------------------------------
   private damageAircraft(a: Aircraft, dmg: number) {
     if (!a.alive || a.state === 'dying') return;
-    a.hp -= dmg; a.hitFlash = 1; this.events.push({ type: 'vehicleHit', x: a.x, y: a.y }); this.addBurst(a.x, a.y, 'spark', 8, 170, COLORS.fireCore);
+    a.hp -= dmg; a.hitFlash = 1; this.triggerHitMarker(COLORS.warning); this.events.push({ type: 'vehicleHit', x: a.x, y: a.y }); this.addBurst(a.x, a.y, 'spark', 8, 170, COLORS.fireCore);
     if (a.hp <= 0) {
       a.state = 'dying'; a.vy = a.kind === 'helicopter' ? -30 : 0; a.vx *= 0.8;
       const big = a.kind === 'transport' ? 1.8 : a.kind === 'jet' ? 1.4 : 1.1;
@@ -695,7 +726,7 @@ export class Game {
   }
   private damageTank(t: Tank, dmg: number) {
     if (!t.alive) return;
-    t.hp -= dmg; t.hitFlash = 1; this.events.push({ type: 'vehicleHit', x: t.x, y: t.y });
+    t.hp -= dmg; t.hitFlash = 1; this.triggerHitMarker(COLORS.warning); this.events.push({ type: 'vehicleHit', x: t.x, y: t.y });
     if (t.hp <= 0) {
       t.alive = false; t.state = 'dead';
       this.explode(t.x, t.y, 1.8, 'big'); this.events.push({ type: 'vehicleDestroyed', x: t.x, y: t.y, strength: 2 }); this.addDecal(t.x, GROUND_Y, 30, 'wreck');
@@ -706,6 +737,7 @@ export class Game {
   private killTrooper(t: Trooper, how: 'shot' | 'blast' | 'splat' | 'crush') {
     if (!t.alive) return;
     t.alive = false; t.state = 'dead';
+    if (how === 'crush') this.triggerHitMarker(COLORS.critical);
     this.events.push({ type: 'trooperDown', x: t.x, y: t.y });
     this.addBurst(t.x, t.y, 'debris', how === 'blast' ? 6 : 3, 110, COLORS.infantryDark);
     if (t.canopy > 0.3 && how === 'shot') this.addParticle(t.x, t.y - 24, 'rag', this.fx.range(-10, 10), -10, 1.6, 10, 0, COLORS.canopy);
