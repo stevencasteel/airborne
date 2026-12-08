@@ -45,3 +45,4 @@ export interface Explosion { x: number; y: number; life: number; maxLife: number
 export interface FriendlyJet extends Kinematic { fired: number; }
 export interface ReliefRocket extends Kinematic { target: number; trail: Vec[]; }
 export type Status = 'active' | 'relief' | 'lost';
+export type RibbonId = 'ironRidge' | 'domino' | 'coldSteel' | 'interceptor';

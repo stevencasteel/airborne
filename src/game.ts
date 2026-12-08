@@ -1,16 +1,17 @@
 import {
   BUNKER, BUNKER_RADIUS, COLORS, FIXED_DT, GAMEPLAY_SEED, GROUND_Y, KNOLL_FOOT_X, LIMITS, MISSION_SECONDS, MORTAR_ORIGIN, PHASE_TIME, PHASES,
-  PIVOT, RALLY_X, SCHEDULE, TANK_SLOTS, UNITS, W, WEAPONS, groundAt
+  PIVOT, RALLY_X, RIBBONS, SCHEDULE, TANK_SLOTS, UNITS, W, WEAPONS, groundAt
 } from './config.js';
 import { angleDelta, clamp, dist2, lerp, norm, sweptHit, turnToward } from './collision.js';
 import { Rng } from './rng.js';
 import type {
   AAShell, Aircraft, AirMine, BanzaiGroup, Decal, EnemyProjectile, Explosion, FriendlyJet, GameEvent, HeatState, Helicopter, InputState, Jet,
-  MortarShell, Particle, ReliefRocket, SpawnEventState, Status, Tank, Transport, Trooper, WeaponMode
+  MortarShell, Particle, ReliefRocket, RibbonId, SpawnEventState, Status, Tank, Transport, Trooper, WeaponMode
 } from './types.js';
 
 const TAU = Math.PI * 2;
 const deg = (v: number) => v * Math.PI / 180;
+const RIBBON_STORAGE_KEY = 'airborne.ribbons.v1';
 
 export class Game {
   elapsed = 0;
@@ -33,6 +34,8 @@ export class Game {
   hitMarker = 0;
   hitMarkerColor: string = COLORS.fireCore;
   nextId = 1;
+  seed = GAMEPLAY_SEED;
+  private readonly seedProvider: (() => number) | undefined;
   rng = new Rng(GAMEPLAY_SEED);
   fx = new Rng(0xA17B0A);
   schedule: SpawnEventState[] = [];
@@ -73,21 +76,55 @@ export class Game {
   reliefPhase = 0;
   reliefBannerAt = 0;
   christmas = false;
+  didDominoOrCrush = false;
+  hotSwapVents = 0;
+  everOverheated = false;
+  downedLoadedTransport = false;
+  interceptedMissile = false;
+  earnedRibbons: RibbonId[] = [];
+  unlockedRibbons = new Set<RibbonId>();
 
-  constructor() { this.reset(); }
+  constructor(seedProvider?: () => number) {
+    this.seedProvider = seedProvider;
+    this.unlockedRibbons = this.loadRibbons();
+    this.reset();
+  }
 
-  reset() {
+  private loadRibbons(): Set<RibbonId> {
+    const out = new Set<RibbonId>();
+    try {
+      const raw = globalThis.localStorage?.getItem(RIBBON_STORAGE_KEY);
+      if (!raw) return out;
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return out;
+      const valid = new Set<string>(RIBBONS.map(r => r.id));
+      for (const id of parsed) if (typeof id === 'string' && valid.has(id)) out.add(id as RibbonId);
+    } catch { /* storage unavailable or malformed */ }
+    return out;
+  }
+  private saveRibbons() {
+    try {
+      globalThis.localStorage?.setItem(RIBBON_STORAGE_KEY, JSON.stringify([...this.unlockedRibbons]));
+    } catch { /* storage unavailable */ }
+  }
+
+  reset(seed?: number) {
     this.elapsed = 0; this.status = 'active'; this.statusTimer = 0; this.integrity = 3; this.spawnProtection = 1.2; this.damageGrace = 0;
     this.weapon = 'aa'; this.aaHeat = { value: 0, overheated: false, lock: 0, cooldown: 0 }; this.mortarHeat = { value: 0, overheated: false, lock: 0, cooldown: 0 };
     this.aimAngle = deg(30); this.mortarTargetX = 520; this.switchAnim = 0; this.aaRecoil = 0; this.mortarRecoil = 0; this.muzzleFlash = 0;
     this.fireBuffer = 0; this.ventFlash = 0; this.hitMarker = 0; this.hitMarkerColor = COLORS.fireCore;
-    this.nextId = 1; this.rng = new Rng(GAMEPLAY_SEED); this.fx = new Rng(0xA17B0A);
+    this.nextId = 1;
+    const chosen = seed ?? (this.seedProvider ? this.seedProvider() : GAMEPLAY_SEED);
+    this.seed = (chosen >>> 0) || 1;
+    this.rng = new Rng(this.seed); this.fx = new Rng(0xA17B0A);
     this.aircraft = []; this.troopers = []; this.tanks = []; this.mines = []; this.aaShells = []; this.mortarShells = []; this.enemyProjectiles = [];
     this.banzai = []; this.explosions = []; this.particles = []; this.decals = []; this.friendlies = []; this.rockets = []; this.events = [];
     this.hintElapsed = 0; this.hintReplay = false; this.hintAimed = false; this.hintFired = false; this.hintSwitched = false;
     this.caption = ''; this.captionSub = ''; this.captionTimer = 0; this.captionsShown = new Set(); this.phaseIndex = -1;
     this.shake = 0; this.shakePhase = 0; this.flash = 0; this.hitStop = 0; this.damageVignette = 0; this.heldFor = 0;
     this.initialMouse = null; this.pendingDamage = []; this.reliefPhase = 0; this.reliefBannerAt = 0;
+    this.didDominoOrCrush = false; this.hotSwapVents = 0; this.everOverheated = false;
+    this.downedLoadedTransport = false; this.interceptedMissile = false; this.earnedRibbons = [];
     const d = new Date(); this.christmas = d.getMonth() === 11 && d.getDate() >= 24 && d.getDate() <= 26;
     this.schedule = SCHEDULE.map(s => ({
       time: s.time, due: s.time + (s.exact ? 0 : this.rng.range(-1.5, 1.5)), kind: s.kind, drops: s.drops ?? 1,
@@ -104,6 +141,7 @@ export class Game {
     const warn = this.weapon === 'aa' ? WEAPONS.aa.warn : WEAPONS.mortar.warn;
     if (!out.overheated && out.value >= warn) {
       out.value = Math.max(0, out.value - WEAPONS.hotSwapVent);
+      this.hotSwapVents++;
       this.ventFlash = 1;
       this.events.push({ type: 'hotSwapVent', x: PIVOT.x, y: PIVOT.y });
       const ox = this.weapon === 'aa' ? PIVOT.x + 12 : MORTAR_ORIGIN.x + 8;
@@ -231,7 +269,7 @@ export class Game {
       this.aaRecoil = 1; this.muzzleFlash = 0.06; this.shake = Math.max(this.shake, 0.6);
       this.events.push({ type: 'aaShot', x: m.x, y: m.y, strength: h.value }); this.hintFired = true;
       this.addParticle(PIVOT.x - 4, PIVOT.y + 2, 'brass', this.fx.range(-70, -30), this.fx.range(-120, -70), 0.9, 1.6, 0, '#E8C060');
-      if (h.value >= 1) { h.overheated = true; h.lock = WEAPONS.aa.lockMin; this.events.push({ type: 'overheat', x: PIVOT.x, y: PIVOT.y }); this.shake = Math.max(this.shake, 1); this.sayOnce('heat', 'GUN OVERHEATED', 'Ease off the trigger, or switch to the mortar.', 2); }
+      if (h.value >= 1) { h.overheated = true; this.everOverheated = true; h.lock = WEAPONS.aa.lockMin; this.events.push({ type: 'overheat', x: PIVOT.x, y: PIVOT.y }); this.shake = Math.max(this.shake, 1); this.sayOnce('heat', 'GUN OVERHEATED', 'Ease off the trigger, or switch to the mortar.', 2); }
       return true;
     } else {
       const h = this.mortarHeat;
@@ -242,7 +280,7 @@ export class Game {
       this.mortarRecoil = 1; this.shake = Math.max(this.shake, 1.6);
       this.events.push({ type: 'mortarShot', x: s.x0, y: s.y0 }); this.hintFired = true;
       for (let i = 0; i < 7; i++) this.addParticle(s.x0, s.y0 - 4, 'smoke', s.vx * 0.12 + this.fx.range(-30, 30), s.vy * 0.12 + this.fx.range(-30, 10), this.fx.range(0.5, 1.1), 3, 16, 'rgba(225,215,240,0.55)');
-      if (h.value >= 1) { h.overheated = true; h.lock = WEAPONS.mortar.lockMin; this.events.push({ type: 'overheat', x: PIVOT.x, y: PIVOT.y }); }
+      if (h.value >= 1) { h.overheated = true; this.everOverheated = true; h.lock = WEAPONS.mortar.lockMin; this.events.push({ type: 'overheat', x: PIVOT.x, y: PIVOT.y }); }
       return true;
     }
   }
@@ -447,6 +485,7 @@ export class Game {
           for (const o of this.troopers) {
             if (o !== t && o.alive && o.state === 'parachute' && o.canopy > 0.35 && Math.abs(o.x - t.x) < 18 && Math.abs((o.y - 22) - t.y) < 22) {
               this.cutCanopy(o);
+              if (this.status === 'active') this.didDominoOrCrush = true;
               this.say('DOMINO CUT!', '', 1.0);
             }
           }
@@ -646,7 +685,11 @@ export class Game {
       if (t.alive && dist2(m.x, m.y, t.x, t.y) <= r2) { this.killTrooper(t, 'blast'); hits++; }
     }
     for (const p of this.enemyProjectiles) {
-      if (p.alive && dist2(m.x, m.y, p.x, p.y) <= r2) { p.alive = false; this.explode(p.x, p.y, 0.4, 'air'); hits++; }
+      if (p.alive && dist2(m.x, m.y, p.x, p.y) <= r2) {
+        p.alive = false;
+        if (this.status === 'active' && (p.kind === 'missile' || p.kind === 'rocket')) this.interceptedMissile = true;
+        this.explode(p.x, p.y, 0.4, 'air'); hits++;
+      }
     }
     for (const a of this.aircraft) {
       if (a.alive && a.state !== 'dying' && !(a.kind === 'jet' && a.state === 'warning') && dist2(m.x, m.y, a.x, a.y) <= r2) {
@@ -701,7 +744,11 @@ export class Game {
         }
         if (!direct) for (const p of this.enemyProjectiles) if (p.alive) {
           const ht = sweptHit(m.px, m.py, m.x, m.y, p.px, p.py, p.x, p.y, 10 + m.radius);
-          if (ht !== null) { m.x = lerp(m.px, m.x, ht); m.y = lerp(m.py, m.y, ht); p.alive = false; this.triggerHitMarker(COLORS.friendly); direct = true; break; }
+          if (ht !== null) {
+            m.x = lerp(m.px, m.x, ht); m.y = lerp(m.py, m.y, ht); p.alive = false;
+            if (this.status === 'active' && (p.kind === 'missile' || p.kind === 'rocket')) this.interceptedMissile = true;
+            this.triggerHitMarker(COLORS.friendly); direct = true; break;
+          }
         }
         if (!direct) for (const t of this.tanks) if (t.alive && (t.state === 'descending' || t.state === 'hardFall')) {
           const ht = sweptHit(m.px, m.py, m.x, m.y, t.px, t.py, t.x, t.y, 22 + m.radius);
@@ -718,7 +765,9 @@ export class Game {
     const hits: Hit[] = [];
     const add = (t: number | null, priority: number, act: () => void) => { if (t !== null) hits.push({ t, priority, act }); };
     for (const p of this.enemyProjectiles) if (p.alive) add(sweptHit(s.px, s.py, s.x, s.y, p.px, p.py, p.x, p.y, s.radius + p.radius + 2), 1, () => {
-      p.alive = false; this.triggerHitMarker(COLORS.friendly); this.events.push({ type: 'impact', x: p.x, y: p.y, strength: 0.6 }); this.explode(p.x, p.y, 0.5, 'air');
+      p.alive = false;
+      if (this.status === 'active' && (p.kind === 'missile' || p.kind === 'rocket')) this.interceptedMissile = true;
+      this.triggerHitMarker(COLORS.friendly); this.events.push({ type: 'impact', x: p.x, y: p.y, strength: 0.6 }); this.explode(p.x, p.y, 0.5, 'air');
     });
     for (const m of this.mines) if (m.alive) add(sweptHit(s.px, s.py, s.x, s.y, m.px, m.py, m.x, m.y, 16 + s.radius), 1, () => this.detonateAirMine(m));
     for (const t of this.troopers) {
@@ -789,7 +838,9 @@ export class Game {
     }
     for (const m of this.mines) if (m.alive && dist2(x, y, m.x, m.y) <= 46 ** 2) this.detonateAirMine(m);
     for (const p of this.enemyProjectiles) if (p.alive && dist2(x, y, p.x, p.y) <= 46 ** 2) {
-      p.alive = false; this.triggerHitMarker(COLORS.friendly); this.explode(p.x, p.y, 0.4, 'air'); this.events.push({ type: 'impact', x: p.x, y: p.y, strength: 0.5 });
+      p.alive = false;
+      if (this.status === 'active' && (p.kind === 'missile' || p.kind === 'rocket')) this.interceptedMissile = true;
+      this.triggerHitMarker(COLORS.friendly); this.explode(p.x, p.y, 0.4, 'air'); this.events.push({ type: 'impact', x: p.x, y: p.y, strength: 0.5 });
     }
   }
 
@@ -854,7 +905,10 @@ export class Game {
       const big = a.kind === 'transport' ? 1.8 : a.kind === 'jet' ? 1.4 : 1.1;
       this.explode(a.x, a.y, big * 0.8, 'air'); this.events.push({ type: 'vehicleDestroyed', x: a.x, y: a.y, strength: big });
       this.hitStop = a.kind === 'helicopter' ? 0.03 : 0.06;
-      if (a.kind === 'transport' && !a.cargoReleased) this.sayOnce('cargo', 'CARGO DESTROYED', 'The tank went down with its transport.', 1.6);
+      if (a.kind === 'transport' && !a.cargoReleased) {
+        if (this.status === 'active') this.downedLoadedTransport = true;
+        this.sayOnce('cargo', 'CARGO DESTROYED', 'The tank went down with its transport.', 1.6);
+      }
       // Debris
       for (let i = 0; i < (a.kind === 'transport' ? 10 : 6); i++) this.addParticle(a.x, a.y, 'debris', this.fx.range(-140, 140), this.fx.range(-200, -40), this.fx.range(0.8, 1.6), this.fx.range(2, 4), 0, '#3A2A22');
     }
@@ -872,7 +926,10 @@ export class Game {
   private killTrooper(t: Trooper, how: 'shot' | 'blast' | 'splat' | 'crush') {
     if (!t.alive) return;
     t.alive = false; t.state = 'dead';
-    if (how === 'crush') this.triggerHitMarker(COLORS.critical);
+    if (how === 'crush') {
+      this.triggerHitMarker(COLORS.critical);
+      if (this.status === 'active') this.didDominoOrCrush = true;
+    }
     if (t.officer && this.status === 'active') {
       for (const o of this.troopers) {
         if (o !== t && o.alive && (o.state === 'rallied' || o.state === 'walking' || o.state === 'windup') && Math.abs(o.x - t.x) <= 90) {
@@ -912,6 +969,19 @@ export class Game {
     this.elapsed = MISSION_SECONDS; this.status = 'relief'; this.statusTimer = 0; this.reliefPhase = 0; this.reliefBannerAt = 0;
     for (const s of this.schedule) s.done = true;
     this.say('RELIEF INBOUND', 'Friendly strike wing on approach.', 2.4);
+  }
+  private awardRibbons() {
+    const earned: RibbonId[] = [];
+    if (this.integrity === 3) earned.push('ironRidge');
+    if (this.didDominoOrCrush) earned.push('domino');
+    if (!this.everOverheated && this.hotSwapVents >= 3) earned.push('coldSteel');
+    if (this.downedLoadedTransport && this.interceptedMissile) earned.push('interceptor');
+    this.earnedRibbons = earned;
+    let changed = false;
+    for (const id of earned) {
+      if (!this.unlockedRibbons.has(id)) { this.unlockedRibbons.add(id); changed = true; }
+    }
+    if (changed) this.saveRibbons();
   }
   private updateRelief(dt: number) {
     this.statusTimer += dt;
@@ -975,6 +1045,7 @@ export class Game {
       for (const t of [...this.troopers]) { this.explode(t.x, t.y, 0.7, 'ground'); this.killTrooper(t, 'blast'); }
       for (const t of [...this.tanks]) this.damageTank(t, 9);
       for (const m of [...this.mines]) if (m.alive) this.detonateAirMine(m);
+      this.awardRibbons();
       this.reliefPhase = 2; this.reliefBannerAt = this.statusTimer;
       this.events.push({ type: 'relief', x: W / 2, y: 150 }); this.flash = 0.5; this.flashColor = COLORS.relief;
       for (let i = 0; i < 40; i++) this.addParticle(this.fx.range(100, 860), this.fx.range(-20, 40), 'spark', this.fx.range(-30, 30), this.fx.range(40, 140), 3, 3, 0, this.fx.next() < 0.5 ? COLORS.relief : COLORS.warning);

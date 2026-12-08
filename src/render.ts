@@ -1,5 +1,5 @@
 import { assets, drawSpriteAt, type Sprite } from './assets.js';
-import { BUNKER, CACTUS, COLORS, GROUND_Y, H, MISSION_SECONDS, MORTAR_ORIGIN, PHASES, PIVOT, RALLY_X, SANDBAG_OVERLAY, UNITS, W, WEAPONS, groundAt } from './config.js';
+import { BUNKER, CACTUS, COLORS, GROUND_Y, H, MISSION_SECONDS, MORTAR_ORIGIN, PHASES, PIVOT, RALLY_X, RIBBONS, SANDBAG_OVERLAY, UNITS, W, WEAPONS, groundAt } from './config.js';
 import { clamp, lerp, smoothstep } from './collision.js';
 import type { Game } from './game.js';
 import type { Aircraft, Kinematic, Particle, Tank, Trooper } from './types.js';
@@ -741,15 +741,38 @@ function drawFooter(ctx: CanvasRenderingContext2D, g: Game) {
   ctx.globalAlpha = 1;
 }
 
+export function drawRibbonBar(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, stripes: readonly [string, string, string]) {
+  const outer = w * 0.3, mid = w - outer * 2;
+  ctx.fillStyle = stripes[0]; ctx.fillRect(x, y, outer, h);
+  ctx.fillStyle = stripes[1]; ctx.fillRect(x + outer, y, mid, h);
+  ctx.fillStyle = stripes[2]; ctx.fillRect(x + outer + mid, y, outer, h);
+  ctx.fillStyle = 'rgba(255,255,255,0.22)'; ctx.fillRect(x, y, w, Math.max(1, h * 0.25));
+  ctx.strokeStyle = 'rgba(15,10,8,0.65)'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+}
+
 function drawStatus(ctx: CanvasRenderingContext2D, g: Game) {
   if (g.status === 'relief' && g.reliefPhase >= 2) {
     const k = clamp((g.statusTimer - g.reliefBannerAt) / 0.6, 0, 1);
     ctx.fillStyle = `rgba(10,30,30,${0.35 * k})`; ctx.fillRect(0, 0, W, H);
     ctx.globalAlpha = k; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.font = '900 54px system-ui'; ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(10,20,20,0.6)'; ctx.strokeText('RELIEF ARRIVED', W / 2, H / 2 - 40);
-    ctx.fillStyle = COLORS.relief; ctx.fillText('RELIEF ARRIVED', W / 2, H / 2 - 40);
-    ctx.font = '600 17px system-ui'; ctx.fillStyle = COLORS.text; ctx.fillText('You held the ridge for six minutes.', W / 2, H / 2 + 6);
-    if (g.reliefPhase >= 3) { ctx.font = '700 13px system-ui'; ctx.fillStyle = COLORS.textMuted; ctx.globalAlpha = k * (0.6 + 0.4 * Math.sin(clock * 3)); ctx.fillText('CLICK TO DEFEND AGAIN', W / 2, H / 2 + 46); }
+    ctx.font = '900 54px system-ui'; ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(10,20,20,0.6)'; ctx.strokeText('RELIEF ARRIVED', W / 2, H / 2 - 48);
+    ctx.fillStyle = COLORS.relief; ctx.fillText('RELIEF ARRIVED', W / 2, H / 2 - 48);
+    ctx.font = '600 17px system-ui'; ctx.fillStyle = COLORS.text; ctx.fillText('You held the ridge for six minutes.', W / 2, H / 2 - 2);
+    const earned = RIBBONS.filter(r => g.earnedRibbons.includes(r.id));
+    if (earned.length > 0) {
+      const bw = 76, bh = 14, gap = 16;
+      const total = earned.length * bw + (earned.length - 1) * gap;
+      let rx = W / 2 - total / 2;
+      const ry = H / 2 + 28;
+      for (const r of earned) {
+        drawRibbonBar(ctx, rx, ry, bw, bh, r.stripes);
+        ctx.font = '800 9px system-ui'; ctx.fillStyle = COLORS.textMuted;
+        ctx.fillText(r.label, rx + bw / 2, ry + bh + 10);
+        rx += bw + gap;
+      }
+    }
+    const promptY = earned.length > 0 ? H / 2 + 80 : H / 2 + 44;
+    if (g.reliefPhase >= 3) { ctx.font = '700 13px system-ui'; ctx.fillStyle = COLORS.textMuted; ctx.globalAlpha = k * (0.6 + 0.4 * Math.sin(clock * 3)); ctx.fillText('CLICK TO DEFEND AGAIN', W / 2, promptY); }
     ctx.globalAlpha = 1;
   }
   if (g.status === 'lost') {

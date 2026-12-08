@@ -1,8 +1,8 @@
-import { FIXED_DT, H, W } from './config.js';
+import { FIXED_DT, H, RIBBONS, W } from './config.js';
 import { AudioManager } from './audio.js';
 import { loadAssets } from './assets.js';
 import { Game } from './game.js';
-import { render, resetRenderCaches } from './render.js';
+import { drawRibbonBar, render, resetRenderCaches } from './render.js';
 import type { InputState } from './types.js';
 
 const canvasEl = document.querySelector<HTMLCanvasElement>('#game');
@@ -11,7 +11,24 @@ const canvas: HTMLCanvasElement = canvasEl;
 const context = canvas.getContext('2d', { alpha: false });
 if (!context) throw new Error('Canvas 2D unavailable');
 const ctx: CanvasRenderingContext2D = context;
-const game = new Game(), audio = new AudioManager();
+
+function createSeedProvider(): () => number {
+  const params = new URLSearchParams(location.search);
+  const rawSeed = params.get('seed')?.trim();
+  if (rawSeed !== undefined && /^-?\d+$/.test(rawSeed)) {
+    const fixed = (Number(rawSeed) >>> 0) || 1;
+    return () => fixed;
+  }
+  if (params.has('daily')) {
+    const now = new Date();
+    const daily = now.getUTCFullYear() * 10000 + (now.getUTCMonth() + 1) * 100 + now.getUTCDate();
+    return () => daily;
+  }
+  let runCounter = 0;
+  return () => ((Date.now() ^ (++runCounter * 2654435761)) >>> 0) || 1;
+}
+
+const game = new Game(createSeedProvider()), audio = new AudioManager();
 const input: InputState = { mouse: { x: 560, y: 220 }, fireHeld: false, focused: true };
 let running = true, last = performance.now(), acc = 0, started = false;
 
@@ -81,6 +98,14 @@ function drawTitle() {
   ctx.font = '600 16px system-ui'; ctx.fillStyle = '#E7D3BE'; ctx.fillText('Hold the ridge for six minutes until relief arrives.', W / 2, H / 2 + 2);
   ctx.font = '800 14px system-ui'; ctx.fillStyle = '#7FE3F0'; ctx.globalAlpha = 0.6 + 0.4 * Math.sin(performance.now() / 300);
   ctx.fillText('CLICK TO MAN THE GUN', W / 2, H / 2 + 44); ctx.globalAlpha = 1;
+  const unlocked = RIBBONS.filter(r => game.unlockedRibbons.has(r.id));
+  if (unlocked.length > 0) {
+    const pw = 16, ph = 5, gap = 6, total = unlocked.length * pw + (unlocked.length - 1) * gap;
+    let x = W / 2 - total / 2;
+    ctx.globalAlpha = 0.85;
+    for (const r of unlocked) { drawRibbonBar(ctx, x, H - 26, pw, ph, r.stripes); x += pw + gap; }
+    ctx.globalAlpha = 1;
+  }
 }
 function drawPaused() {
   ctx.fillStyle = 'rgba(20,10,8,0.5)'; ctx.fillRect(0, 0, W, H);

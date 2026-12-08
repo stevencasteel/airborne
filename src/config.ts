@@ -1,10 +1,19 @@
 // Logical composition is 960x600 (16:10). All gameplay geometry is measured
 // against the painted battlefield plate in assets/plate_day.jpg.
+import type { RibbonId } from './types.js';
+
 export const W = 960;
 export const H = 600;
 export const FIXED_DT = 1 / 60;
 export const MISSION_SECONDS = 360;
 export const GAMEPLAY_SEED = 1984;
+
+export const RIBBONS: ReadonlyArray<{ id: RibbonId; label: string; stripes: readonly [string, string, string] }> = [
+  { id: 'ironRidge', label: 'IRON RIDGE', stripes: ['#3C5A3E', '#D8B57A', '#8C3A2B'] },
+  { id: 'domino', label: 'DOMINO', stripes: ['#2E3A4A', '#F2E7D3', '#C9442E'] },
+  { id: 'coldSteel', label: 'COLD STEEL', stripes: ['#294B5C', '#7FE3F0', '#E8F7FA'] },
+  { id: 'interceptor', label: 'INTERCEPTOR', stripes: ['#4A2538', '#FF9F43', '#FFD24D'] }
+];
 
 // Desert floor: where infantry feet and tank treads sit.
 export const GROUND_Y = 478;
