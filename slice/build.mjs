@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { build } from 'esbuild';
 import { letters } from './letters.mjs';
-const here = new URL('.', import.meta.url).pathname, jobs = [['index', 'src/main.js'], ...readdirSync(here + 'bench').filter((f) => f.endsWith('.js')).map((f) => [f.slice(0, -3), 'bench/' + f])], only = process.argv[2], dist = resolve(here, process.env.DIST ?? 'dist') + '/';
+const here = import.meta.dirname + '/', jobs = [['index', 'src/main.js'], ...readdirSync(here + 'bench').filter((f) => f.endsWith('.js')).map((f) => [f.slice(0, -3), 'bench/' + f])], only = process.argv[2], dist = resolve(here, process.env.DIST ?? 'dist') + '/';
 mkdirSync(dist, { recursive: true });
 for (const [name, entry] of jobs) {
   if (only && only !== name) continue;

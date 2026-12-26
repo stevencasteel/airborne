@@ -20,24 +20,26 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: slice
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: slice/package-lock.json
       - run: npm ci
-      - run: npm run check
+      - run: node --test --test-concurrency=1 test/*.test.mjs
       - uses: actions/configure-pages@v5
         id: pages
         with:
           enablement: true
-      - run: npm run build
-        env:
-          SITE_URL: ${{ steps.pages.outputs.base_url }}
+      - run: npm run build -- index
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
+          path: slice/dist
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
